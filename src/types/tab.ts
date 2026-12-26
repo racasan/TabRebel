@@ -23,14 +23,17 @@ export type TabTechniqueType =
   | 'tap-harmonic'
   | 'semi-harmonic'
   | 'feedback-harmonic'
-  | 'tapping';
+  | 'tapping'
+  | 'palm-mute'
+  | 'trill'
+  | 'tremolo-bar';
 
 export interface TabTechnique {
   type: TabTechniqueType;
   symbol: string;
   fromFret?: number;
   targetFret?: number;
-  /** How far above its written fret a harmonic sounds, when the source file has it. */
+  /** How far above its written fret a harmonic sounds, or the furthest a tremolo bar moves the pitch. */
   semitones?: number;
 }
 
@@ -74,7 +77,7 @@ export interface TabNoteEvent {
   sourceLine: number;
   sourceColumn: number;
   techniques?: TabTechnique[];
-  /** Exact pitch movement of a bend or a slide out, when the source file has it. */
+  /** Exact pitch movement of a bend, a slide out, a trill, or the tremolo bar, when the source file has it. */
   pitchCurve?: TabPitchPoint[];
 }
 

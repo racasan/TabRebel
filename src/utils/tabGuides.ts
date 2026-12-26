@@ -1,7 +1,7 @@
 const MIN_SHARED_BARLINES = 2;
 const FALLBACK_GUIDE_INTERVAL = 16;
 const FALLBACK_GUIDE_OFFSET = 2;
-const TAB_BLOCK_LINE_COUNT = 6;
+export const TAB_BLOCK_LINE_COUNT = 6;
 const TAB_LINE_PATTERN = /^\s*[A-Ga-g](?:#|b)?\s*\|/;
 
 export function getTabGuideColumns(text: string): number[] {

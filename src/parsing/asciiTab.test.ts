@@ -175,6 +175,16 @@ describe('parseAsciiTab', () => {
     ]);
   });
 
+  it('reads trills back the way Guitar Pro imports write them', () => {
+    const lines = ['e|---5tr7-T12-5--|', ...['B', 'G', 'D', 'A', 'E'].map((name) => `${name}|--------------|`)];
+    const { notes } = parseAsciiTab(lines.join('\n'), 'trill.tab').tracks[0];
+    expect(notes.map(({ fret, techniques }) => [fret, techniques])).toEqual([
+      [5, [{ type: 'trill', symbol: 'tr', targetFret: 7 }]],
+      [12, [{ type: 'tapping', symbol: 'T' }]],
+      [5, undefined],
+    ]);
+  });
+
   it('detects common tempo markings', () => {
     expect(parseAsciiTab('BPM 90\n' + standardBlock, 'a.txt').tempo).toEqual({
       bpm: 90,

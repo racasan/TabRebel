@@ -4,6 +4,7 @@ import {
   getSyntheticPluckTuning,
   MAX_SYNTHETIC_PLUCK_VOICES,
   NOTE_GLIDE_POLICY,
+  PALM_MUTE_POLICY,
   selectSyntheticPluckVoiceSlot,
   SYNTHETIC_PLUCK_ENVELOPE_POLICY,
   VIBRATO_POLICY,
@@ -20,6 +21,7 @@ export interface SyntheticPluckVoiceMessage {
   gain: number;
   isHarmonic?: boolean;
   isLegato?: boolean;
+  isPalmMuted?: boolean;
   isVibrato?: boolean;
   /** Pitch relative to the note, moving in straight lines between points. */
   pitchCurve?: SyntheticPluckPitchPoint[];
@@ -109,6 +111,7 @@ function fillExcitation(
   fillSamples: number,
   isLegato: boolean,
   isHarmonic: boolean,
+  isPalmMuted: boolean,
 ): void {
   const safePeriod = Math.max(2, Math.min(delayLine.length, periodSamples));
   const safeFill = Math.max(safePeriod, Math.min(delayLine.length, fillSamples));
@@ -116,7 +119,10 @@ function fillExcitation(
   let smooth = 0;
   for (let index = 0; index < safePeriod; index += 1) {
     let sample = Math.random() * 2 - 1;
-    if (isLegato) {
+    if (isPalmMuted) {
+      smooth += (sample - smooth) * (1 - PALM_MUTE_POLICY.attackSmoothing);
+      sample = smooth * PALM_MUTE_POLICY.attackGain;
+    } else if (isLegato) {
       smooth = smooth * 0.65 + sample * 0.35;
       sample = smooth * 0.72;
     } else if (isHarmonic) {
@@ -212,6 +218,7 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
         const isVibrato = Boolean(incomingVoice.isVibrato);
         const isLegato = Boolean(incomingVoice.isLegato);
         const isHarmonic = Boolean(incomingVoice.isHarmonic);
+        const isPalmMuted = Boolean(incomingVoice.isPalmMuted);
         const pitchCurve = incomingVoice.pitchCurve?.length ? incomingVoice.pitchCurve : null;
         const hasPitchMod =
           pitchCurve !== null ||
@@ -230,7 +237,7 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
           )
           : initDelay;
 
-        fillExcitation(voice.delayLine, initDelay, maxNeededDelay, isLegato, isHarmonic);
+        fillExcitation(voice.delayLine, initDelay, maxNeededDelay, isLegato, isHarmonic, isPalmMuted);
 
         const durationFrames = Math.max(1, Math.round(incomingVoice.durationSeconds * sampleRate));
         voice.active = true;
@@ -245,7 +252,9 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
         voice.isVibrato = isVibrato;
         voice.pitchCurve = pitchCurve;
         voice.pitchCurveIndex = 0;
-        voice.decayFactor = isHarmonic ? HARMONIC_DECAY : PLUCK_DECAY;
+        voice.decayFactor = isPalmMuted
+          ? PALM_MUTE_POLICY.loopDecay
+          : isHarmonic ? HARMONIC_DECAY : PLUCK_DECAY;
         voice.decayGain = 1;
         voice.delayIndex = 0;
         voice.delayLength = initDelay;

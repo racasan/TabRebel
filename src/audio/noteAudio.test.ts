@@ -130,6 +130,26 @@ describe('buildSyntheticPluckVoiceMessage', () => {
     expect(voice.startFrequency).toBeCloseTo(getNoteFrequency({ string: 1, fret: 7 }));
   });
 
+  it('shortens palm-muted notes without squeezing their bends', () => {
+    const voice = buildSyntheticPluckVoiceMessage({
+      ...note,
+      techniques: [{ type: 'palm-mute', symbol: 'P.M.' }],
+      pitchCurve: [[0, 0], [0.5, 12]],
+    }, 70);
+    expect(voice).toMatchObject({ isPalmMuted: true, durationSeconds: 0.12 });
+    expect(voice.pitchCurve?.[1].seconds).toBe(1);
+  });
+
+  it('gives a trill from an ASCII tab a usual speed', () => {
+    const voice = buildSyntheticPluckVoiceMessage({ ...note, techniques: [{ type: 'trill', symbol: 'tr', targetFret: 11 }] }, 70);
+    expect(voice.pitchCurve?.slice(0, 3)).toEqual([
+      { seconds: 0, ratio: 1 },
+      { seconds: 0.09, ratio: 1 },
+      { seconds: 0.09, ratio: 2 ** (2 / 12) },
+    ]);
+    expect(voice.pitchCurve?.at(-1)?.seconds).toBeLessThan(2);
+  });
+
   it('does not treat a slide out as a slide in', () => {
     const slideOut = { ...note, techniques: [{ type: 'slide-down' as const, symbol: '\\' }] };
     expect(buildSyntheticPluckVoiceMessage(slideOut, 70).startFrequency).toBeDefined();

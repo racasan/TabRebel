@@ -20,6 +20,14 @@ export const VIBRATO_POLICY = {
   rateHz: 5.5,
 } as const;
 
+/** The hand resting on the strings stops them early and takes the brightness off the attack. */
+export const PALM_MUTE_POLICY = {
+  attackGain: 2.2,
+  attackSmoothing: 0.8,
+  loopDecay: 0.94,
+  seconds: 0.12,
+} as const;
+
 // A guitar can sound six strings at once. Three complete overlapping chords
 // retain a natural tail while bounding the per-sample work on slower devices.
 export const MAX_SYNTHETIC_PLUCK_VOICES = 18;

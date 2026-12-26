@@ -390,6 +390,9 @@ describe('guitarProImporter', () => {
       { name: 'an artificial harmonic', riff: [{ fret: 12, harmonic: 22 }], line: 'e|---[12]-|' },
       { name: 'a slide to a bent harmonic with vibrato', riff: [{ fret: 5, slide: 1 }, { fret: 12, harmonic: 22, bend: fullBend, vibrato: true }], line: 'e|---5--/[12]b14~-|' },
       { name: 'a muted note with a harmonic mark', riff: [{ fret: 0, dead: true, harmonic: 1, vibrato: true }, { fret: 5 }], line: 'e|---x---5---|' },
+      { name: 'tapping', riff: [{ fret: 12, tap: true }, { fret: 5 }], line: 'e|--T12--5---|' },
+      { name: 'a tapped note pulled off to the next', riff: [{ fret: 5, hammerPull: true }, { fret: 12, tap: true, hammerPull: true }, { fret: 5 }], line: 'e|---5--T12-p5---|' },
+      { name: 'a slide to a tapped harmonic', riff: [{ fret: 5, slide: 1 }, { fret: 12, tap: true, harmonic: 22 }], line: 'e|---5--/T[12]-|' },
       { name: 'a mark that leads to a muted note', riff: [{ fret: 5, hammerPull: true }, { fret: 0, dead: true }], line: 'e|---5---x---|' },
     ];
     const gp4Only: typeof shared = [
@@ -397,6 +400,10 @@ describe('guitarProImporter', () => {
       { name: 'slides out', riff: [{ fret: 9, slide: 3 }, { fret: 9, slide: 4 }], line: 'e|---9\\--9/--|' },
       { name: 'pinch, tap, and semi harmonics', riff: [{ fret: 5, harmonic: 4 }, { fret: 5, harmonic: 3 }, { fret: 5, harmonic: 5 }], line: 'e|---[5]--[5]--[5]--|' },
       { name: 'artificial harmonics touched 5 and 7 frets up', riff: [{ fret: 3, harmonic: 15 }, { fret: 3, harmonic: 17 }], line: 'e|---[3]--[3]--|' },
+      { name: 'palm muting', riff: [{ fret: 5, palmMute: true }, { fret: 0, tied: true }, { fret: 7 }], line: 'e|---5---7---|' },
+      { name: 'trills', riff: [{ fret: 5, trill: [7, 1] }, { fret: 7, trill: [5, 3], vibrato: true }], line: 'e|---5tr7-7tr5~-|' },
+      { name: 'a trill to its own fret', riff: [{ fret: 5, trill: [5, 2] }], line: 'e|---5---|' },
+      { name: 'a muted note with other marks', riff: [{ fret: 0, dead: true, palmMute: true, trill: [7, 1], tap: true }, { fret: 5 }], line: 'e|---x---5---|' },
       { name: 'slides in', riff: [{ fret: 9, slide: -1 }, { fret: 9, slide: -2 }], line: 'e|--/9--\\9---|' },
     ];
 
@@ -481,6 +488,81 @@ describe('guitarProImporter', () => {
       expect(topLine(tab)).toBe('e|---5--h7--/9b11-12--|---5--/7---9\\-/9---|');
       expect(tab.tracks[0].notes[1].techniques).toEqual([{ type: 'hammer-on', symbol: 'h', fromFret: 5 }]);
       expect(tab.tracks[0].notes[2].pitchCurve).toEqual([[0, 0], [1, 2]]);
+    });
+
+    it('alternates a trill between its two frets at the written speed', async () => {
+      const riff: Riff = [{ fret: 5, trill: [7, 1] }];
+      const [note] = (await parseGuitarProTab(buildRiff('gp4', riff), 'trill.gp4')).tracks[0].notes;
+      expect(note.techniques).toEqual([{ type: 'trill', symbol: 'tr', targetFret: 7 }]);
+      // A quarter note holds four 16th notes.
+      expect(note.pitchCurve).toEqual([[0, 0], [0.25, 0], [0.25, 2], [0.5, 2], [0.5, 0], [0.75, 0], [0.75, 2]]);
+    });
+
+    it('reads palm muting, tapping, and trills from newer formats', async () => {
+      const tab = await parseTex('5.1{pm}.4 12.1.4{tt} 5.1{lht}.4 5.1{tr 8}.4');
+      expect(topLine(tab)).toBe('e|---5--T12-T5---5tr8-|');
+      expect(tab.tracks[0].notes.map((note) => note.techniques?.map(({ type }) => type))).toEqual([
+        ['palm-mute'], ['tapping'], ['tapping'], ['trill'],
+      ]);
+      expect(tab.tracks[0].notes[3].pitchCurve?.filter(([position]) => position === 0.25)).toEqual([[0.25, 0], [0.25, 3]]);
+    });
+
+    describe('tremolo bar', () => {
+      const dive: SyntheticGpBeatSpec['bar'] = [[0, 0], [60, -600]];
+      const parseBeats = (version: 'gp3' | 'gp4', beats: SyntheticGpBeatSpec[], fileName = `bar.${version}`) => parseGuitarProTab(
+        buildSyntheticGuitarProBinary({ version, title: 'Bar', tracks: [{ name: 'Guitar', program: 27, measures: [beats] }] }),
+        fileName,
+      );
+      const getBars = (tab: Awaited<ReturnType<typeof parseGuitarProTab>>) => tab.tracks[0].notes.map(
+        (note) => note.techniques?.find(({ type }) => type === 'tremolo-bar')?.symbol,
+      );
+
+      it.each<{ name: string; beats: SyntheticGpBeatSpec[]; bars: Array<string | undefined>; line: string }>([
+        { name: 'a dive', beats: [{ bar: dive, notes: [{ string: 1, fret: 7 }] }, { notes: [{ string: 1, fret: 5 }] }], bars: ['bar -12', undefined], line: 'e|---7-------5---|' },
+        { name: 'a dip', beats: [{ bar: [[0, 0], [30, -100], [60, 0]], notes: [{ string: 1, fret: 7 }] }], bars: ['bar -2 0'], line: 'e|---7--------|' },
+        { name: 'a pull up by a quarter tone', beats: [{ bar: [[0, 0], [60, 25]], notes: [{ string: 1, fret: 7 }] }], bars: ['bar +½'], line: 'e|---7------|' },
+        { name: 'a bar held down', beats: [{ bar: [[0, -150], [60, -150]], notes: [{ string: 1, fret: 7 }] }], bars: ['bar -3'], line: 'e|---7------|' },
+        { name: 'a return from a held bar', beats: [{ bar: [[0, -100], [60, 0]], notes: [{ string: 1, fret: 7 }] }], bars: ['bar -2 0'], line: 'e|---7--------|' },
+        { name: 'a dive on a chord', beats: [{ bar: dive, notes: [{ string: 1, fret: 7 }, { string: 2, fret: 7 }] }], bars: ['bar -12', 'bar -12'], line: 'e|---7-------|' },
+        { name: 'a dive on a tied note', beats: [{ notes: [{ string: 1, fret: 7 }] }, { bar: dive, notes: [{ string: 1, fret: 0, tied: true }] }], bars: ['bar -12'], line: 'e|---7-------|' },
+        { name: 'a dive of a pinch harmonic', beats: [{ bar: dive, notes: [{ string: 1, fret: 5, harmonic: 4 }] }], bars: ['bar -12'], line: 'e|---[5]------|' },
+        { name: 'a bar that never moves', beats: [{ bar: [[0, 0], [60, 0]], notes: [{ string: 1, fret: 7 }] }], bars: [undefined], line: 'e|---7---|' },
+        { name: 'a dive on a muted note', beats: [{ bar: dive, notes: [{ string: 1, fret: 0, dead: true }] }, { notes: [{ string: 1, fret: 5 }] }], bars: [undefined, undefined], line: 'e|---x---5---|' },
+      ])('reads $name from gp4 the way alphaTab does', async ({ beats, bars, line }) => {
+        const tab = await parseBeats('gp4', beats);
+        expect(getBars(tab)).toEqual(bars);
+        expect(topLine(tab)).toBe(line);
+        expect(tab.tracks[0].notes).toEqual((await parseBeats('gp4', beats, 'bar.gp5')).tracks[0].notes);
+      });
+
+      it('starts a dive on a tied note only when that beat starts', async () => {
+        const tab = await parseBeats('gp4', [
+          { notes: [{ string: 1, fret: 7 }] },
+          { bar: [[0, -100], [60, -200]], notes: [{ string: 1, fret: 0, tied: true }] },
+        ]);
+        expect(tab.tracks[0].notes[0].pitchCurve).toEqual([[0.5, 0], [0.5, -2], [1, -4]]);
+      });
+
+      it('moves a trill along with the bar', async () => {
+        const tab = await parseBeats('gp4', [{ bar: [[0, 0], [60, -400]], notes: [{ string: 1, fret: 5, trill: [7, 1] }] }]);
+        expect(topLine(tab)).toBe('e|---5tr7---|');
+        expect(tab.tracks[0].notes[0].pitchCurve).toEqual([
+          [0, 0], [0.25, -2], [0.25, 0], [0.5, -2], [0.5, -4], [0.75, -6], [0.75, -4], [1, -6],
+        ]);
+      });
+
+      it('reads the only bar move GP3 has, a dip', async () => {
+        const tab = await parseBeats('gp3', [{ dip: 150, notes: [{ string: 1, fret: 7 }] }, { notes: [{ string: 1, fret: 5, tap: true }] }]);
+        expect(getBars(tab)).toEqual(['bar -3 0', undefined]);
+        expect(tab.tracks[0].notes[0].pitchCurve).toEqual([[0, 0], [0.5, -3], [1, 0]]);
+        expect(tab.tracks[0].notes[1].techniques).toEqual([{ type: 'tapping', symbol: 'T' }]);
+      });
+
+      it('reads bar moves from newer formats', async () => {
+        const tab = await parseTex('7.1.4{tb (0 -8)} 7.1.4{tb (0 -4 0)} 5.1.4');
+        expect(getBars(tab)).toEqual(['bar -4', 'bar -2 0', undefined]);
+        expect(tab.tracks[0].notes[0].pitchCurve).toEqual([[0, 0], [1, -4]]);
+      });
     });
 
     it('reads vibrato and harmonics from newer formats', async () => {

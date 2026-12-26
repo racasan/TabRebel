@@ -1,4 +1,5 @@
 import type { StringNumber, TabNoteEvent, TabTechnique } from '../types/tab';
+import { getTrillCurve } from '../utils/pitchCurves';
 import { getOpenStringMidi } from './guitarTuning';
 import syntheticPluckWorkletUrl from './syntheticPluck.worklet.ts?worker&url';
 import type { SyntheticPluckVoiceMessage } from './syntheticPluck.worklet';
@@ -6,6 +7,7 @@ import {
   getSyntheticPluckAudibleFrameCount,
   getSyntheticPluckTuning,
   NOTE_GLIDE_POLICY,
+  PALM_MUTE_POLICY,
   SYNTHETIC_PLUCK_ENVELOPE_POLICY,
   VIBRATO_POLICY,
 } from './syntheticPluckVoicePolicy';
@@ -23,6 +25,8 @@ const HARMONIC_DECAY = 0.996;
 const OUTPUT_GAIN = 0.8;
 const MAX_NOTE_GAIN = 0.18;
 const GHOST_NOTE_GAIN_FACTOR = 0.45;
+// ASCII tabs do not say how fast a trill is.
+const DEFAULT_TRILL_NOTE_SECONDS = 0.09;
 const SILENCE_DECIBELS = -100;
 
 export const SYNTHETIC_PLUCK_ENVELOPE = SYNTHETIC_PLUCK_ENVELOPE_POLICY;
@@ -33,6 +37,7 @@ interface PluckedStringInput {
   durationSeconds: number;
   isHarmonic?: boolean;
   isLegato?: boolean;
+  isPalmMuted?: boolean;
   noise?: () => number;
 }
 
@@ -58,6 +63,7 @@ export function createPluckedStringSamples({
   durationSeconds,
   isHarmonic = false,
   isLegato = false,
+  isPalmMuted = false,
   noise = Math.random,
 }: PluckedStringInput): Float32Array {
   const sampleCount = getSyntheticPluckAudibleFrameCount(durationSeconds, sampleRate);
@@ -66,7 +72,10 @@ export function createPluckedStringSamples({
   let smooth = 0;
   for (let index = 0; index < delayLength; index += 1) {
     let sample = noise() * 2 - 1;
-    if (isLegato) {
+    if (isPalmMuted) {
+      smooth += (sample - smooth) * (1 - PALM_MUTE_POLICY.attackSmoothing);
+      sample = smooth * PALM_MUTE_POLICY.attackGain;
+    } else if (isLegato) {
       smooth = smooth * 0.65 + sample * 0.35;
       sample = smooth * 0.72;
     } else if (isHarmonic) {
@@ -88,7 +97,9 @@ export function createPluckedStringSamples({
   const decayStepFactor = decibelsToGain(SILENCE_DECIBELS / (decaySeconds * sampleRate));
   const releaseStepFactor = decibelsToGain(SILENCE_DECIBELS / (releaseSeconds * sampleRate));
   const releaseStartGain = getHeldSyntheticPluckEnvelopeGain(noteDuration);
-  const decayFactor = isHarmonic ? HARMONIC_DECAY : PLUCK_DECAY;
+  const decayFactor = isPalmMuted
+    ? PALM_MUTE_POLICY.loopDecay
+    : isHarmonic ? HARMONIC_DECAY : PLUCK_DECAY;
 
   let delayIndex = 0;
   let decayGain = 1;
@@ -186,6 +197,16 @@ export function getNoteDurationSeconds(note: Pick<TabNoteEvent, 'durationMs'>): 
   return Math.min(MAX_NOTE_DURATION_SECONDS, Math.max(MIN_NOTE_DURATION_SECONDS, note.durationMs / 1000));
 }
 
+function isPalmMuted(note: Pick<TabNoteEvent, 'techniques'>): boolean {
+  return Boolean(note.techniques?.some((technique) => technique.type === 'palm-mute'));
+}
+
+/** How long a note is heard, which palm muting cuts short. */
+export function getSoundingSeconds(note: Pick<TabNoteEvent, 'durationMs' | 'techniques'>): number {
+  const writtenSeconds = getNoteDurationSeconds(note);
+  return isPalmMuted(note) ? Math.min(writtenSeconds, PALM_MUTE_POLICY.seconds) : writtenSeconds;
+}
+
 export function getNoteStartOffsetSeconds(note: Pick<TabNoteEvent, 'string'>): number {
   return (note.string - 1) * STRING_ATTACK_OFFSET_SECONDS;
 }
@@ -218,10 +239,14 @@ export function buildSyntheticPluckVoiceMessage(
   const totalPitchShift = pitchShiftSemitones + getHarmonicShift(note);
   const frequency = getNoteFrequency(note, tuningMidi, totalPitchShift);
 
-  const durationSeconds = getNoteDurationSeconds(note);
-  const pitchCurve = note.pitchCurve?.map(([position, semitones]) => ({
+  const writtenSeconds = getNoteDurationSeconds(note);
+  const trillFret = techniques.find((technique) => technique.type === 'trill')?.targetFret;
+  const notePitchCurve = note.pitchCurve ?? (typeof trillFret === 'number'
+    ? getTrillCurve(writtenSeconds, DEFAULT_TRILL_NOTE_SECONDS, trillFret - note.fret)
+    : undefined);
+  const pitchCurve = notePitchCurve?.map(([position, semitones]) => ({
     ratio: 2 ** (semitones / 12),
-    seconds: position * durationSeconds,
+    seconds: position * writtenSeconds,
   }));
 
   let targetFrequency: number | undefined;
@@ -256,11 +281,12 @@ export function buildSyntheticPluckVoiceMessage(
   const gain = getNoteVolumeGain(volume) * (isGhost ? GHOST_NOTE_GAIN_FACTOR : 1);
 
   return {
-    durationSeconds,
+    durationSeconds: getSoundingSeconds(note),
     frequency,
     gain,
     ...(isHarmonic ? { isHarmonic: true } : {}),
     ...(isLegato ? { isLegato: true } : {}),
+    ...(isPalmMuted(note) ? { isPalmMuted: true } : {}),
     ...(isVibrato ? { isVibrato: true } : {}),
     ...(pitchCurve ? { pitchCurve } : {}),
     ...(startFrequency !== undefined ? { startFrequency } : {}),
@@ -409,17 +435,7 @@ export function createGuitarAudioEngine(): GuitarAudioEngine {
         return true;
       }
 
-      const sources = voices.map((voice) =>
-        playNoteTone(
-          activeContext,
-          voice.frequency,
-          voice.durationSeconds,
-          voice.startOffsetSeconds,
-          voice.gain,
-          voice.isHarmonic,
-          voice.isLegato,
-        ),
-      );
+      const sources = voices.map((voice) => playNoteTone(activeContext, voice));
       activeSources.push(...sources);
       sources.forEach((source) => {
         source.onended = () => {
@@ -455,18 +471,9 @@ export function playSyntheticNotePreview(
     void Promise.resolve(context.resume()).catch(() => undefined);
   }
 
-  const sources = playableNotes.map((note) => {
-    const voice = buildSyntheticPluckVoiceMessage(note, volume, tuningMidi, pitchShiftSemitones);
-    return playNoteTone(
-      context,
-      voice.frequency,
-      voice.durationSeconds,
-      voice.startOffsetSeconds,
-      voice.gain,
-      voice.isHarmonic,
-      voice.isLegato,
-    );
-  });
+  const sources = playableNotes.map((note) =>
+    playNoteTone(context, buildSyntheticPluckVoiceMessage(note, volume, tuningMidi, pitchShiftSemitones)),
+  );
   previewSources.push(...sources);
   sources.forEach((source) => {
     source.onended = () => {
@@ -476,33 +483,26 @@ export function playSyntheticNotePreview(
   return true;
 }
 
-function playNoteTone(
-  context: AudioContext,
-  frequency: number,
-  durationSeconds: number,
-  startOffsetSeconds: number,
-  gainValue: number,
-  isHarmonic = false,
-  isLegato = false,
-): AudioBufferSourceNode {
+function playNoteTone(context: AudioContext, voice: SyntheticPluckVoiceMessage): AudioBufferSourceNode {
   const samples = createPluckedStringSamples({
-    frequency,
+    frequency: voice.frequency,
     sampleRate: context.sampleRate,
-    durationSeconds,
-    isHarmonic,
-    isLegato,
+    durationSeconds: voice.durationSeconds,
+    isHarmonic: voice.isHarmonic,
+    isLegato: voice.isLegato,
+    isPalmMuted: voice.isPalmMuted,
   });
   const buffer = context.createBuffer(1, samples.length, context.sampleRate);
   const source = context.createBufferSource();
   const gain = context.createGain();
 
   buffer.getChannelData(0).set(samples);
-  gain.gain.setValueAtTime(gainValue, context.currentTime);
+  gain.gain.setValueAtTime(voice.gain, context.currentTime);
 
   source.buffer = buffer;
   source.connect(gain);
   gain.connect(context.destination);
-  source.start(context.currentTime + startOffsetSeconds);
+  source.start(context.currentTime + voice.startOffsetSeconds);
   return source;
 }
 

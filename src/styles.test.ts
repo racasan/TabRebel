@@ -20,6 +20,14 @@ describe('tab display layout styles', () => {
     expect(cssRule('.dialog-backdrop')).toContain('z-index: 100');
   });
 
+  it('prints the tab in black and at one size, without the dark cover behind the string labels', () => {
+    const printStyles = styles.slice(styles.indexOf('@media print'));
+    expect(printStyles).toMatch(/\.sticky-string-label::before \{\s*display: none;/);
+    expect(printStyles).toMatch(/\.tab-bar-number-line,\s*\.loop-selected-note \{\s*color: #000 !important;/);
+    expect(printStyles).toMatch(/\.tab-bar-number-line \{\s*font-size: inherit;/);
+    expect(printStyles).toMatch(/\.tab-timeline-content::before \{\s*border-top-color: #000;/);
+  });
+
   it('uses a responsive chord grid with dark-theme coverage', () => {
     expect(cssRule('.chords-page')).toContain('max-width: none');
     expect(cssRule('.chord-browser-grid')).toContain('display: grid');

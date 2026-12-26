@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import * as alphaTab from '@coderline/alphatab';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { TabNoteEvent, TabPitchPoint } from '../types/tab';
+import { getTrillCurve } from '../utils/pitchCurves';
 import { createSoundFontBootstrapMidi, createSoundFontMidiFile, createSoundFontStep } from './freePatsPlayer';
 
 const SAMPLE_RATE = 44_100;
@@ -157,6 +158,28 @@ describe('Clean Electric pitch through the real synthesizer', () => {
     expect(Math.max(...heard) - 66).toBeGreaterThan(0.12);
     expect(Math.min(...heard) - 66).toBeLessThan(-0.12);
     expect(Math.max(...heard) - Math.min(...heard)).toBeLessThan(0.6);
+  });
+
+  it('alternates between the two pitches of a trill', () => {
+    const pitchCurve = getTrillCurve(1, 0.125, 2);
+    const samples = play([note({ pitchCurve, techniques: [{ type: 'trill', symbol: 'tr', targetFret: 9 }] })], 1.1);
+    [66, 68, 66, 68, 66, 68].forEach((midi, index) => {
+      expect(Math.abs(measureMidi(samples, index * 0.125 + 0.05, 63, 71) - midi)).toBeLessThan(0.2);
+    });
+  });
+
+  it('follows a tremolo bar dive of an octave', () => {
+    const samples = play([note({ pitchCurve: [[0, 0], [0.5, -12], [1, -12]] })], 1.1);
+    // The pitch falls by about a semitone while it is measured.
+    expect(Math.abs(measureMidi(samples, 0.25, 55, 66) - 60)).toBeLessThan(1);
+    expect(Math.abs(measureMidi(samples, 0.7, 50, 58) - 54)).toBeLessThan(0.2);
+  });
+
+  it('stops palm-muted notes early', () => {
+    const open = measureLevel(play([note({})], 0.8), 0.3, 66);
+    const muted = play([note({ techniques: [{ type: 'palm-mute', symbol: 'P.M.' }] })], 0.8);
+    expect(measureLevel(muted, 0, 66)).toBeGreaterThan(0.001);
+    expect(measureLevel(muted, 0.3, 66)).toBeLessThan(open * 0.1);
   });
 
   it('follows a bend and release', () => {

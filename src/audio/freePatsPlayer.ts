@@ -5,6 +5,7 @@ import {
   getNoteDurationSeconds,
   getNoteStartOffsetSeconds,
   getPlayableAudioNotes,
+  getSoundingSeconds,
   getStringOpenMidi,
   getVoicePitchOffset,
 } from './noteAudio';
@@ -104,7 +105,7 @@ export function getNoteVelocity(
   return baseVelocity;
 }
 
-/** Steps that follow a note's bend, slide, or vibrato. A plain note has one step, at its written pitch. */
+/** Steps that follow a note's bend, slide, trill, or vibrato. A plain note has one step, at its written pitch. */
 export function getNotePitchPoints(note: TabNoteEvent, durationTicks: number): SoundFontPitchPoint[] {
   const voice = buildSyntheticPluckVoiceMessage(note, 0);
   const points = [{ semitones: getVoicePitchOffset(voice, 0), ticks: 0 }];
@@ -124,9 +125,13 @@ export function createSoundFontStep(
   tuningMidi?: readonly number[],
   pitchShiftSemitones = 0,
 ): SoundFontStep {
+  // Playback stops at the end of the step, so it lasts the written length to let a palm-muted note fade.
+  let totalTicks = 1;
   const notes = getPlayableAudioNotes(activeNotes).map((note) => {
     const startTicks = Math.max(0, Math.round(getNoteStartOffsetSeconds(note) * MIDI_TICKS_PER_SECOND));
-    const durationTicks = Math.max(1, Math.round(getNoteDurationSeconds(note) * MIDI_TICKS_PER_SECOND));
+    const writtenTicks = Math.max(1, Math.round(getNoteDurationSeconds(note) * MIDI_TICKS_PER_SECOND));
+    totalTicks = Math.max(totalTicks, startTicks + writtenTicks);
+    const durationTicks = Math.max(1, Math.round(getSoundingSeconds(note) * MIDI_TICKS_PER_SECOND));
     const soundingKey = getNoteMidiKey(note, tuningMidi, pitchShiftSemitones);
     const key = Math.min(HIGHEST_RECORDED_KEY, Math.max(LOWEST_RECORDED_KEY, soundingKey));
 
@@ -140,7 +145,6 @@ export function createSoundFontStep(
       velocity: getNoteVelocity(note),
     };
   });
-  const totalTicks = Math.max(1, ...notes.map((note) => note.startTicks + note.durationTicks));
 
   return {
     bank: FREEPATS_BANK,

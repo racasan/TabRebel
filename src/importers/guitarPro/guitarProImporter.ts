@@ -23,6 +23,7 @@ import {
   type GpHarmonicType,
   type GpNote,
   type GpNoteEffects,
+  type GpTrill,
 } from './noteTechniques';
 import { sanitizeImportedTrackName } from './trackName';
 
@@ -109,6 +110,10 @@ const LEGACY_HARMONICS: Record<number, { type: GpHarmonicType; touchedFret: numb
   17: { type: 'artificial-harmonic', touchedFret: 7 },
   22: { type: 'artificial-harmonic', touchedFret: 12 },
 };
+// Trill speeds used by GP4 files, as note values.
+const LEGACY_TRILL_SPEEDS: Record<number, number | undefined> = { 1: 16, 2: 32, 3: 64 };
+const DEFAULT_TRILL_SPEED = 32;
+const TAPPING_CODE = 1;
 // alphaTab's HarmonicType.
 const HARMONICS: Record<number, GpHarmonicType | undefined> = {
   1: 'natural-harmonic',
@@ -325,7 +330,17 @@ interface AlphaTabBeat {
   absolutePlaybackStart: number;
   playbackDuration: number;
   vibrato: number;
+  tap: boolean;
+  hasWhammyBar: boolean;
+  whammyBarPoints: AlphaTabBendPoint[] | null;
   notes: AlphaTabNote[];
+}
+
+interface AlphaTabBendPoint {
+  /** From 0 to 60. */
+  offset: number;
+  /** In quarter tones. */
+  value: number;
 }
 
 interface AlphaTabNote {
@@ -335,7 +350,7 @@ interface AlphaTabNote {
   isTieDestination: boolean;
   tieOrigin: AlphaTabNote | null;
   hasBend: boolean;
-  bendPoints: Array<{ offset: number; value: number }> | null;
+  bendPoints: AlphaTabBendPoint[] | null;
   hammerPullDestination: AlphaTabNote | null;
   slideInType: number;
   slideOutType: number;
@@ -346,6 +361,12 @@ interface AlphaTabNote {
   harmonicPitch: number;
   realValue: number;
   realValueWithoutHarmonic: number;
+  isPalmMute: boolean;
+  isLeftHandTapped: boolean;
+  isTrill: boolean;
+  trillFret: number;
+  /** The note value of each note in the trill, such as 16. */
+  trillSpeed: number;
 }
 
 function readAlphaTabSong(score: AlphaTabScore, tempo: number): GpSong {
@@ -468,9 +489,8 @@ function readAlphaTabTrack(track: AlphaTabTrack, warnings: string[]): GpTrack {
 function readAlphaTabNoteEffects(note: AlphaTabNote, beat: AlphaTabBeat): GpNoteEffects {
   const harmonicType = HARMONICS[note.harmonicType];
   return {
-    bend: note.hasBend
-      ? (note.bendPoints ?? []).map(({ offset, value }) => ({ position: offset / 60, semitones: value / 2 }))
-      : [],
+    bend: note.hasBend ? toGpPoints(note.bendPoints) : [],
+    bar: beat.hasWhammyBar ? toGpPoints(beat.whammyBarPoints) : undefined,
     slideIn: SLIDES_IN[note.slideInType],
     slideOut: SLIDES_OUT[note.slideOutType],
     hasVibrato: note.vibrato !== 0 || beat.vibrato !== 0,
@@ -478,7 +498,18 @@ function readAlphaTabNoteEffects(note: AlphaTabNote, beat: AlphaTabBeat): GpNote
       type: harmonicType,
       semitones: note.harmonicPitch === 0 ? 0 : note.realValue - note.realValueWithoutHarmonic,
     },
+    isPalmMuted: note.isPalmMute,
+    isTapped: beat.tap || note.isLeftHandTapped,
+    trill: note.isTrill ? getTrill(note.trillFret, note.trillSpeed) : undefined,
   };
+}
+
+function toGpPoints(points: AlphaTabBendPoint[] | null): GpNoteEffects['bend'] {
+  return (points ?? []).map(({ offset, value }) => ({ position: offset / 60, semitones: value / 2 }));
+}
+
+function getTrill(fret: number, speed: number): GpTrill | undefined {
+  return fret >= 0 && fret < 100 ? { fret, noteTicks: (QUARTER_TICKS * 4) / speed } : undefined;
 }
 
 function alphaTabStringToTabRebelString(alphaTabString: number, stringCount: number): StringNumber | null {
@@ -786,6 +817,8 @@ function readBeat(
       ...noteEffects,
       hasVibrato: noteEffects.hasVibrato || beatEffects?.hasVibrato,
       harmonic: noteEffects.harmonic ?? beatEffects?.getHarmonic?.(fret),
+      isTapped: beatEffects?.isTapped,
+      bar: beatEffects?.bar,
     };
     const string = fileStringNumber as StringNumber;
     const endTick = startTick + durationTicks;
@@ -860,6 +893,8 @@ function readChord(reader: BinaryReader, extension: GuitarProExtension): void {
 
 interface BeatEffects {
   hasVibrato: boolean;
+  isTapped: boolean;
+  bar?: GpNoteEffects['bend'];
   /** GP3 marks harmonics on the whole beat. */
   getHarmonic?: (fret: number) => GpHarmonic;
 }
@@ -867,13 +902,14 @@ interface BeatEffects {
 function readBeatEffects(reader: BinaryReader, extension: GuitarProExtension): BeatEffects {
   const flags1 = reader.readUnsignedByte();
   if (extension === 'gp3') {
-    if ((flags1 & 0x20) !== 0) {
-      reader.readUnsignedByte();
-      reader.readInt();
-    }
+    const hasBarOrTapping = (flags1 & 0x20) !== 0;
+    const code = hasBarOrTapping ? reader.readUnsignedByte() : 0;
+    const barDepth = hasBarOrTapping ? reader.readInt() : 0;
     if ((flags1 & 0x40) !== 0) reader.skip(2);
     return {
       hasVibrato: (flags1 & 0x03) !== 0,
+      isTapped: code === TAPPING_CODE,
+      bar: hasBarOrTapping && code === 0 ? getGp3Dip(barDepth) : undefined,
       getHarmonic: (flags1 & 0x04) !== 0
         ? getNaturalHarmonic
         // The file does not say where the string is touched. An octave up is the usual place.
@@ -882,11 +918,11 @@ function readBeatEffects(reader: BinaryReader, extension: GuitarProExtension): B
   }
 
   const flags2 = reader.readUnsignedByte();
-  if ((flags1 & 0x20) !== 0) reader.readUnsignedByte();
-  if ((flags2 & 0x04) !== 0) readBendLikeEffect(reader);
+  const code = (flags1 & 0x20) !== 0 ? reader.readUnsignedByte() : 0;
+  const bar = (flags2 & 0x04) !== 0 ? readBendLikeEffect(reader) : undefined;
   if ((flags1 & 0x40) !== 0) reader.skip(2);
   if ((flags2 & 0x02) !== 0) reader.readByte();
-  return { hasVibrato: (flags1 & 0x02) !== 0 };
+  return { hasVibrato: (flags1 & 0x02) !== 0, isTapped: code === TAPPING_CODE, bar };
 }
 
 function getFrettedHarmonic(type: GpHarmonicType, touchedFret: number): GpHarmonic {
@@ -907,7 +943,9 @@ function readNoteEffects(reader: BinaryReader, extension: GuitarProExtension, fr
   if ((flags2 & 0x04) !== 0) reader.readUnsignedByte();
   const slide = (flags2 & 0x08) !== 0 ? reader.readByte() : 0;
   const harmonicCode = (flags2 & 0x10) !== 0 ? reader.readByte() : 0;
-  if ((flags2 & 0x20) !== 0) reader.skip(2);
+  const trill = (flags2 & 0x20) !== 0
+    ? getTrill(reader.readByte(), LEGACY_TRILL_SPEEDS[reader.readByte()] ?? DEFAULT_TRILL_SPEED)
+    : undefined;
 
   const hasGp3Slide = extension === 'gp3' && (flags1 & 0x04) !== 0;
   return {
@@ -919,6 +957,8 @@ function readNoteEffects(reader: BinaryReader, extension: GuitarProExtension, fr
       : (flags1 & 0x02) !== 0 ? 'hammer-pull' : undefined,
     hasVibrato: (flags2 & 0x40) !== 0,
     harmonic: readLegacyHarmonic(harmonicCode, fret),
+    isPalmMuted: (flags2 & 0x02) !== 0,
+    trill,
   };
 }
 
@@ -928,12 +968,25 @@ function readBendLikeEffect(reader: BinaryReader): GpNoteEffects['bend'] {
   const points: GpNoteEffects['bend'] = [];
   for (let index = 0; index < pointCount; index += 1) {
     const position = reader.readInt() / 60;
-    // The file counts 100 for a whole step and only means multiples of a quarter tone.
-    const semitones = Math.trunc(reader.readInt() / 25) / 2;
+    const semitones = toSemitones(reader.readInt());
     reader.readByte();
     points.push({ position, semitones });
   }
   return points;
+}
+
+/** The file counts 100 for a whole step and only means multiples of a quarter tone. */
+function toSemitones(value: number): number {
+  return Math.trunc(value / 25) / 2;
+}
+
+/** GP3 only knows one tremolo bar move, down and back up, and stores its depth. */
+function getGp3Dip(depth: number): GpNoteEffects['bend'] {
+  return [
+    { position: 0, semitones: 0 },
+    { position: 0.5, semitones: toSemitones(-depth) },
+    { position: 1, semitones: 0 },
+  ];
 }
 
 function addWarning(warnings: string[], warning: string): void {
@@ -1002,10 +1055,12 @@ function renderTab(
   });
   const leadByStart = new Map<number, number>();
   const widthsByMeasure = new Map<number, Map<number, number>>();
-  playedNotes.forEach(({ note, fretText, suffix, lead }) => {
+  playedNotes.forEach(({ note, fretText, suffix, lead, techniques }) => {
     leadByStart.set(note.startTick, Math.max(leadByStart.get(note.startTick) ?? 0, lead));
     const widths = widthsByMeasure.get(note.measure) ?? new Map<number, number>();
-    const width = Math.max(MIN_NOTE_COLUMNS, fretText.length + suffix.length + 1);
+    // Tremolo bar marks are printed above the strings and must not run into each other.
+    const markLength = techniques.find(({ type }) => type === 'tremolo-bar')?.symbol.length ?? 0;
+    const width = Math.max(MIN_NOTE_COLUMNS, fretText.length + suffix.length + 1, markLength + 1);
     widths.set(note.startTick, Math.max(widths.get(note.startTick) ?? 0, width));
     widthsByMeasure.set(note.measure, widths);
   });

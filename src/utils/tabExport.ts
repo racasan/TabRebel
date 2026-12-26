@@ -1,5 +1,7 @@
 import { getTuningDisplayLabels } from '../audio/guitarTuning';
 import type { ImportedTab, ViewMode } from '../types/tab';
+import { getDisplayNotesForTabView } from './tabHighlight';
+import { getTabMarksByRow } from './tabMarks';
 
 export function buildExportTabText(
   tab: ImportedTab,
@@ -30,7 +32,12 @@ export function buildExportTabText(
       ]
     : [];
 
-  const body = viewMode === 'normal' ? tab.tabText : tab.flippedTabText;
+  const tabText = viewMode === 'normal' ? tab.tabText : tab.flippedTabText;
+  const marksByRow = getTabMarksByRow(tabText, getDisplayNotesForTabView(track?.notes ?? [], viewMode));
+  const body = tabText
+    .split('\n')
+    .flatMap((line, row) => [...(marksByRow.get(row) ?? []), line])
+    .join('\n');
   return [...headerLines, ...chordLines, '', body, ''].join('\n');
 }
 

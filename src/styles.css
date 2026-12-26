@@ -3193,4 +3193,23 @@ label.setting-row {
     background: transparent !important;
     color: #000 !important;
   }
+
+  /* Without the sticky label around it, this cover would spread over the whole line. */
+  .sticky-string-label::before {
+    display: none;
+  }
+
+  .tab-bar-number-line,
+  .loop-selected-note {
+    color: #000 !important;
+  }
+
+  /* Bar numbers and marks only line up with the notes at the same size. */
+  .tab-bar-number-line {
+    font-size: inherit;
+  }
+
+  .tab-string-style-solid .tab-line.has-sticky-string-label .tab-timeline-content::before {
+    border-top-color: #000;
+  }
 }

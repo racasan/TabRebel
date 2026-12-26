@@ -17,6 +17,9 @@ const TECHNIQUE_LABELS: Record<TabTechnique['type'], string> = {
   'semi-harmonic': 'Semi harmonic',
   'feedback-harmonic': 'Feedback harmonic',
   tapping: 'Tapping',
+  'palm-mute': 'Palm mute',
+  trill: 'Trill',
+  'tremolo-bar': 'Tremolo bar',
 };
 
 const TECHNIQUE_MARKERS: Partial<Record<TabTechnique['type'], string>> = {
@@ -55,6 +58,18 @@ export function formatBendFret(fret: number): string {
   return Number.isInteger(fret) ? String(fret) : `${Math.floor(fret)}½`;
 }
 
+/** The furthest the tremolo bar goes, then where it ends when that is somewhere else, such as "bar -2 0". */
+export function formatTremoloBar(furthest: number, last: number): string {
+  return ['bar', ...(last === furthest ? [furthest] : [furthest, last]).map(formatSemitones)].join(' ');
+}
+
+function formatSemitones(semitones: number): string {
+  const size = Math.abs(semitones);
+  const whole = Math.floor(size);
+  const digits = size === whole ? String(whole) : `${whole || ''}½`;
+  return `${semitones > 0 ? '+' : semitones < 0 ? '-' : ''}${digits}`;
+}
+
 function getTechniqueHint(technique: TabTechnique): string {
   if (technique.type === 'hammer-on' && technique.fromFret !== undefined) {
     return `${TECHNIQUE_LABELS[technique.type]} from ${technique.fromFret}`;
@@ -70,6 +85,14 @@ function getTechniqueHint(technique: TabTechnique): string {
 
   if (technique.type === 'bend' && technique.targetFret !== undefined) {
     return `${TECHNIQUE_LABELS[technique.type]} toward ${formatBendFret(technique.targetFret)}`;
+  }
+
+  if (technique.type === 'tremolo-bar' && technique.semitones !== undefined) {
+    return `${TECHNIQUE_LABELS[technique.type]} ${formatSemitones(technique.semitones)}`;
+  }
+
+  if (technique.type === 'trill' && technique.targetFret !== undefined) {
+    return `${TECHNIQUE_LABELS[technique.type]} with ${technique.targetFret}`;
   }
 
   return TECHNIQUE_LABELS[technique.type];

@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.1.5 - 2026-12-26
+
+For Guitar Pro songs already in your library, import the file again and press **Save to library** to get their palm muting, tapping, trills, and tremolo bar moves.
+
+### Added
+
+- Guitar Pro palm muting, tapping, and trills are imported and play on both guitar sounds. The tab shows tapping as `T12` and trills as `5tr7`, and marks palm-muted notes above the strings, as in `P.M.----|`. Exported `.txt` files and printed tabs include the marks.
+- Guitar Pro tremolo bar dives, dips, and pull-ups are imported and play on both guitar sounds. They are marked above the strings in semitones: `bar -12` is a dive of an octave, and `bar -2 0` goes down two and back.
+- Trills written as `5tr7` in ASCII tabs play as trills. Before, the second number played as a note of its own.
+
+### Fixed
+
+- Printed tabs are black on white. Before, solid string lines and notes selected for a loop were almost invisible on paper, and the tab lines turned dark when backgrounds were printed. Bar numbers also line up with their bars.
+
+### Known gaps
+
+- Trills in Guitar Pro 6 and newer files always play as 16th notes. GP4 and GP5 trills play at their written speed.
+- `P.M.` marks in ASCII tabs are not read, so those notes ring normally.
+- Clean Electric plays tapped notes, hammer-ons, and pull-offs as picked notes.
+- Tremolo bar marks show how far the bar goes and where it ends. Moves with more turns play in full.
+- Slight and wide vibrato sound the same.
+- Grace notes in GP3 and GP4 files are left out.
+- Repeats in ASCII tabs play once.
+
 ## 0.1.4 - 2026-12-26
 
 For Guitar Pro songs already in your library, import the file again and press **Save to library** to get their vibrato and harmonics.

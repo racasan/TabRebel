@@ -4,6 +4,7 @@ import {
   getTabBlockNumberRows,
   getTabGuideCells,
 } from '../utils/tabGuides';
+import { getTabMarksByRow } from '../utils/tabMarks';
 import { getDisplayNotesForTabView, getTabNoteCellKeys } from '../utils/tabHighlight';
 import { getStickyStringLabelRows } from '../utils/tabStringLabels';
 
@@ -24,6 +25,8 @@ export interface TabRenderLine {
   readonly key: string;
   readonly label: string;
   readonly lineIndex: number;
+  /** Rows printed above the block, such as "P.M.----|". */
+  readonly marks: readonly string[];
   readonly prefixLength: number;
   readonly shouldShowStickyLabel: boolean;
   readonly timelineColumnCount: number;
@@ -61,6 +64,7 @@ export function buildTabRenderModel({
 
   const guideCells = getTabGuideCells(text);
   const barNumbersByRow = getTabBarNumbersByRow(text);
+  const marksByRow = getTabMarksByRow(text, displayNotes);
   const blockNumberRows = getTabBlockNumberRows(text);
   const stickyStringLabelRows = getStickyStringLabelRows(text);
   let timelineColumnCount = 1;
@@ -120,6 +124,7 @@ export function buildTabRenderModel({
       key: `line-${lineIndex}`,
       label: row.label,
       lineIndex,
+      marks: (marksByRow.get(lineIndex) ?? []).map((marks) => marks.slice(columnOffset)),
       prefixLength: row.prefixLength,
       shouldShowStickyLabel,
       timelineColumnCount: Math.max(1, visibleLine.length),

@@ -363,6 +363,18 @@ function readTabNote(body: string, startIndex: number): { notes: ParsedNoteToken
       continue;
     }
 
+    if (operator === 't' && body[nextIndex + 1] === 'r') {
+      const target = readFret(body, nextIndex + 2);
+      if (!target) break;
+      notes[notes.length - 1].techniques = appendTechnique(notes[notes.length - 1].techniques, {
+        type: 'trill',
+        symbol: 'tr',
+        targetFret: target.value,
+      });
+      nextIndex = target.nextIndex;
+      continue;
+    }
+
     // A bend release keeps ringing, so its fret is not a newly plucked note.
     if (/r/i.test(operator) && notes[notes.length - 1].techniques?.some((technique) => technique.type === 'bend')) {
       nextIndex = readFret(body, nextIndex + 1)?.nextIndex ?? nextIndex + 1;

@@ -106,4 +106,20 @@ describe('synthetic pluck tuning', () => {
     });
     expect(Math.abs(getCentsError(samples, frequency * 2 ** (sounding / 12)))).toBeLessThan(3);
   });
+
+  it('stops palm-muted notes early and takes off their brightness', async () => {
+    const frequency = getNoteFrequency({ string: 6, fret: 0 });
+    const getEnergy = (samples: Float32Array) => samples.reduce((total, sample) => total + sample ** 2, 0);
+    const getBrightness = (samples: Float32Array) =>
+      getEnergy(samples.map((sample, index) => sample - (samples[index - 1] ?? 0))) / getEnergy(samples);
+    const first = Math.round(SAMPLE_RATE * 0.05);
+    const late = Math.round(SAMPLE_RATE * 0.3);
+    vi.spyOn(Math, 'random').mockImplementation(createNoise());
+    const open = await renderWorkletVoice({ frequency });
+    vi.spyOn(Math, 'random').mockImplementation(createNoise());
+    const muted = await renderWorkletVoice({ frequency, isPalmMuted: true, durationSeconds: 0.12 });
+    expect(getEnergy(muted.subarray(0, first))).toBeGreaterThan(getEnergy(open.subarray(0, first)) * 0.3);
+    expect(getBrightness(muted.subarray(0, first))).toBeLessThan(getBrightness(open.subarray(0, first)) * 0.7);
+    expect(getEnergy(muted.subarray(late))).toBeLessThan(getEnergy(open.subarray(late)) * 0.01);
+  });
 });

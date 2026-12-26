@@ -24,6 +24,8 @@ describe('getTechniqueHints', () => {
       note({ techniques: [{ type: 'bend', symbol: 'b', targetFret: 9 }] }),
       note({ fret: -1, techniques: [{ type: 'mute', symbol: 'x' }] }),
       note({ fret: 12, techniques: [{ type: 'natural-harmonic', symbol: '<>' }] }),
+      note({ techniques: [{ type: 'palm-mute', symbol: 'P.M.' }, { type: 'trill', symbol: 'tr', targetFret: 9 }] }),
+      note({ techniques: [{ type: 'tremolo-bar', symbol: 'bar -1½ 0', semitones: -1.5 }] }),
     ]);
 
     expect(hints).toEqual([
@@ -32,6 +34,9 @@ describe('getTechniqueHints', () => {
       'Bend toward 9',
       'Muted note',
       'Natural harmonic',
+      'Palm mute',
+      'Trill with 9',
+      'Tremolo bar -1½',
     ]);
   });
 });

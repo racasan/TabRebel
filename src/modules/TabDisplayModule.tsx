@@ -920,6 +920,24 @@ const StaticTabDocument = memo(function StaticTabDocument({
             </span>
           </span>
         ) : null}
+        {line.marks.map((marks) => (
+          <span className="tab-bar-number-line" aria-hidden="true" key={marks}>
+            <span className="tab-line-gutter" />
+            {line.shouldShowStickyLabel ? (
+              <span className="tab-bar-number-label-spacer" style={stickyLabelStyle} />
+            ) : null}
+            <span className="tab-timeline-sizer" style={timelineRowStyle}>
+              <span className="tab-timeline-content tab-bar-number-track">
+                <span
+                  className="tab-character tab-character-run"
+                  style={{ '--tab-run-length': marks.length } as CSSProperties}
+                >
+                  {marks}
+                </span>
+              </span>
+            </span>
+          </span>
+        ))}
         <span
           className={line.shouldShowStickyLabel ? 'tab-line has-sticky-string-label' : 'tab-line'}
           data-tab-line-index={line.lineIndex}

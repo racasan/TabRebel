@@ -1,5 +1,6 @@
 import type { StringNumber, TabPitchPoint, TabTechnique } from '../../types/tab';
-import { formatBendFret } from '../../utils/tabTechniques';
+import { formatBendFret, formatTremoloBar } from '../../utils/tabTechniques';
+import { addPitchCurves, getTrillCurve } from '../../utils/pitchCurves';
 
 export type GpHarmonicType = Extract<TabTechnique['type'], `${string}-harmonic`>;
 
@@ -7,6 +8,13 @@ export interface GpHarmonic {
   type: GpHarmonicType;
   /** How far above its written fret the harmonic sounds. */
   semitones: number;
+}
+
+export interface GpTrill {
+  /** The fret that alternates with the written one. */
+  fret: number;
+  /** Length of each note in the trill. */
+  noteTicks: number;
 }
 
 /** Effects written on one note in the file. */
@@ -19,6 +27,16 @@ export interface GpNoteEffects {
   leadsTo?: 'slide' | 'hammer-pull';
   hasVibrato?: boolean;
   harmonic?: GpHarmonic;
+  isPalmMuted?: boolean;
+  isTapped?: boolean;
+  trill?: GpTrill;
+  /** Tremolo bar movement, in the same form as a bend. */
+  bar?: GpNoteEffects['bend'];
+}
+
+interface GpPitchPoint {
+  tick: number;
+  semitones: number;
 }
 
 // Positions stay in ticks until the whole file is read, because a tempo change in one
@@ -30,12 +48,16 @@ export interface GpNote {
   endTick: number;
   measure: number;
   beat: number;
-  bend?: Array<{ tick: number; semitones: number }>;
+  bend?: GpPitchPoint[];
+  bar?: GpPitchPoint[];
   slideIn?: 'up' | 'down';
   slideOut?: 'up' | 'down';
   leadsTo?: 'slide' | 'hammer-pull';
   hasVibrato?: boolean;
   harmonic?: GpHarmonic;
+  isPalmMuted?: boolean;
+  isTapped?: boolean;
+  trill?: GpTrill;
   /** The note this one is hammered, pulled, or slid from. */
   reachedFrom?: { fret: number; isSlide: boolean };
 }
@@ -66,18 +88,25 @@ export function getNaturalHarmonic(fret: number): GpHarmonic {
 
 /** Adds the effects of a written note, which may be a tied continuation of `note`. */
 export function addNoteEffects(note: GpNote, effects: GpNoteEffects, startTick: number, endTick: number): void {
-  if (effects.bend.length > 0) {
-    note.bend = [
-      ...(note.bend ?? []),
-      ...effects.bend.map(({ position, semitones }) => ({
-        tick: startTick + position * (endTick - startTick),
-        semitones,
-      })),
-    ];
+  const toTicks = (points: GpNoteEffects['bend']) => points.map(({ position, semitones }) => ({
+    tick: startTick + position * (endTick - startTick),
+    semitones,
+  }));
+  if (effects.bend.length > 0) note.bend = [...(note.bend ?? []), ...toTicks(effects.bend)];
+  if (effects.bar?.length) {
+    // The bar is at rest until the tied beat that moves it.
+    const atRest = startTick > note.startTick ? [{ tick: startTick, semitones: 0 }] : [];
+    note.bar = [...(note.bar ?? atRest), ...toTicks(effects.bar)];
   }
   note.slideIn ??= effects.slideIn;
   note.hasVibrato ||= effects.hasVibrato;
-  if (startTick === note.startTick) note.harmonic = effects.harmonic;
+  note.trill ??= effects.trill;
+  // These belong to the attack, so a tied continuation does not change them.
+  if (startTick === note.startTick) {
+    note.harmonic = effects.harmonic;
+    note.isPalmMuted = effects.isPalmMuted;
+    note.isTapped = effects.isTapped;
+  }
   // Only the last of several tied notes can lead anywhere.
   note.slideOut = effects.slideOut;
   note.leadsTo = effects.leadsTo;
@@ -98,7 +127,7 @@ export function linkNextNotes(notes: GpNote[]): void {
 export interface NoteTechniques {
   techniques: TabTechnique[];
   pitchCurve?: TabPitchPoint[];
-  /** Symbols drawn before and after the fret, such as the h in 5h7, the b9 in 7b9, and the brackets in <12>. */
+  /** Symbols drawn before and after the fret, such as the h in 5h7, the tr7 in 5tr7, and the brackets in <12>. */
   prefix: string;
   suffix: string;
   /** Columns needed before the fret on top of the usual gap, which fits an h, p, or slide. */
@@ -118,23 +147,37 @@ export function getNoteTechniques(note: GpNote): NoteTechniques {
     prefix = arrival.symbol;
   }
 
+  if (note.isTapped) {
+    techniques.push({ type: 'tapping', symbol: 'T' });
+    lead += prefix.length;
+    prefix += 'T';
+  }
+
+  if (note.isPalmMuted) techniques.push({ type: 'palm-mute', symbol: 'P.M.' });
+
   if (note.harmonic) {
     const [open, close] = note.harmonic.type === 'natural-harmonic' ? '<>' : '[]';
     techniques.push({ ...note.harmonic, symbol: open + close });
     prefix += open;
     suffix = close;
-    lead = open.length;
+    lead += open.length;
   }
 
   const bend = note.bend ?? [];
   const highest = Math.max(0, ...bend.map((point) => point.semitones));
   if (highest > 0) {
-    const length = Math.max(1, note.endTick - note.startTick);
-    pitchCurve = bend.map(({ tick, semitones }) => [roundPosition((tick - note.startTick) / length), semitones]);
+    pitchCurve = toPitchCurve(note, bend);
     techniques.push({ type: 'bend', symbol: 'b', targetFret: note.fret + highest });
     suffix += `b${formatBendFret(note.fret + highest)}`;
     const last = bend[bend.length - 1].semitones;
     if (last < highest) suffix += `r${formatBendFret(note.fret + last)}`;
+  }
+
+  if (note.trill && note.trill.fret !== note.fret) {
+    const { fret, noteTicks } = note.trill;
+    techniques.push({ type: 'trill', symbol: 'tr', targetFret: fret });
+    suffix += `tr${fret}`;
+    pitchCurve ??= getTrillCurve(note.endTick - note.startTick, noteTicks, fret - note.fret);
   }
 
   if (note.hasVibrato) {
@@ -152,6 +195,18 @@ export function getNoteTechniques(note: GpNote): NoteTechniques {
     pitchCurve ??= [[SLIDE_OUT_START, 0], [1, slideOutFrets]];
   }
 
+  const bar = note.bar ?? [];
+  const furthest = bar.reduce((found, { semitones }) => (Math.abs(semitones) > Math.abs(found) ? semitones : found), 0);
+  if (furthest !== 0) {
+    techniques.push({
+      type: 'tremolo-bar',
+      symbol: formatTremoloBar(furthest, bar[bar.length - 1].semitones),
+      semitones: furthest,
+    });
+    const barCurve = toPitchCurve(note, bar);
+    pitchCurve = pitchCurve ? addPitchCurves(pitchCurve, barCurve) : barCurve;
+  }
+
   return { techniques, ...(pitchCurve ? { pitchCurve } : {}), prefix, suffix, lead };
 }
 
@@ -160,6 +215,8 @@ function getArrival(note: GpNote): TabTechnique | null {
   if (from && from.fret >= 0 && from.fret !== note.fret) {
     const isUp = note.fret > from.fret;
     if (from.isSlide) return { ...getSlide(isUp), fromFret: from.fret };
+    // The picking hand taps the note, so the fretting hand does not hammer or pull it.
+    if (note.isTapped) return null;
     return isUp
       ? { type: 'hammer-on', symbol: 'h', fromFret: from.fret }
       : { type: 'pull-off', symbol: 'p', fromFret: from.fret };
@@ -169,6 +226,11 @@ function getArrival(note: GpNote): TabTechnique | null {
 
 function getSlide(isUp: boolean): TabTechnique {
   return isUp ? { type: 'slide-up', symbol: '/' } : { type: 'slide-down', symbol: '\\' };
+}
+
+function toPitchCurve(note: GpNote, points: GpPitchPoint[]): TabPitchPoint[] {
+  const length = Math.max(1, note.endTick - note.startTick);
+  return points.map(({ tick, semitones }) => [roundPosition((tick - note.startTick) / length), semitones]);
 }
 
 function roundPosition(position: number): number {
