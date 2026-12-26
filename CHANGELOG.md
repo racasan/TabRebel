@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+For ASCII tabs already in your library that have these marks, import or paste the tab again and press **Save to library**.
+
+### Added
+
+- Practice playback follows `D.S.S.` and `Double Coda` jumps in ASCII tabs, such as `D.S.S. al Fine` and `D.C. al Double Coda`. They need a `Double Segno` or a `To Double Coda` and `Double Coda` in the tab. TabRebel also reads `Coda 2`, `2nd Coda`, `Segno Segno`, and the doubled signs `§§` and `⊕⊕`.
+
+### Fixed
+
+- A line with only `%` signs above an ASCII tab is no longer used as its title.
+
 ## 0.1.10 - 2026-12-26
 
 For ASCII tabs already in your library, import or paste the tab again and press **Save to library** to get their jumps. Do the same with Guitar Pro files to see their jump marks.

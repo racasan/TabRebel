@@ -1,5 +1,5 @@
 import type { TabRepeatMark } from '../types/tab';
-import { hasJumpMark, readJumps, removeJumpMarks, type Jump, type Jumps } from './jumpMarks';
+import { readJumpLineRest, readJumps, removeJumpMarks, type Jump, type Jumps } from './jumpMarks';
 import { findMarkLines } from './markLines';
 import { removePalmMuteMarks } from './palmMuteMarks';
 
@@ -80,15 +80,16 @@ function readEndings(line: string): Array<Mark & { passes: number[] }> {
   });
 }
 
-/** Whether a line holds only "Fine" or "Coda", which could also be a title. */
+/** Whether a line holds only "Fine", "Coda", or "%", which could also be a title. */
 export function isJumpTargetLine(line: string): boolean {
-  return /^\W*(?:fine|coda)\W*$/i.test(line);
+  return /^\W*(?:fine|(?:(?:double|2nd|second) )?coda(?: ?(?:[12]|II?))?)\W*$|^[%$\s]+$/i.test(line);
 }
 
 /** Whether a line holds only repeat signs, counts, or endings, so it is not a title. */
 export function isRepeatMarkLine(line: string): boolean {
   const signs = readSignLine(line);
-  if (hasJumpMark(line) && isPlainMarkLine(line.replace(/segno/gi, ' '))) return true;
+  const jumpLineRest = readJumpLineRest(line);
+  if (jumpLineRest !== null && isPlainMarkLine(jumpLineRest)) return true;
   if (readCountLine(line).length + signs.starts.length + signs.ends.length > 0) return true;
   return readEndings(line).length > 0 && !/[\p{L}\d]/u.test(line.replace(ENDING, ' '));
 }
@@ -320,7 +321,8 @@ function getPlayedBars(barTotal: number, sections: readonly RepeatSection[], jum
   const getJumpTarget = (bar: number, isLastPass: boolean): number | null => {
     if (activeJump) {
       if (activeJump.stop === 'fine' && jumps.fines.has(bar)) return barTotal + 1;
-      const coda = activeJump.stop === 'coda' ? jumps.codas.get(bar) : undefined;
+      const codas = activeJump.stop === 'coda' ? jumps.codas : activeJump.stop === 'double-coda' ? jumps.doubleCodas : null;
+      const coda = codas?.get(bar);
       if (coda === undefined) return null;
       activeJump = null;
       return coda;
