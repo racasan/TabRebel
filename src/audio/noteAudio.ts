@@ -208,8 +208,14 @@ export function buildSyntheticPluckVoiceMessage(
 
   const frequency = getNoteFrequency(note, tuningMidi, pitchShiftSemitones + getNaturalHarmonicShift(note));
 
+  const durationSeconds = getNoteDurationSeconds(note);
+  const pitchCurve = note.pitchCurve?.map(([position, semitones]) => ({
+    ratio: 2 ** (semitones / 12),
+    seconds: position * durationSeconds,
+  }));
+
   let targetFrequency: number | undefined;
-  if (bendTechnique) {
+  if (bendTechnique && !pitchCurve) {
     const bendSemitones =
       typeof bendTechnique.targetFret === 'number' && bendTechnique.targetFret > note.fret
         ? bendTechnique.targetFret - note.fret
@@ -231,7 +237,7 @@ export function buildSyntheticPluckVoiceMessage(
         tuningMidi,
         pitchShiftSemitones,
       );
-    } else {
+    } else if (!pitchCurve) {
       const slideOffsetSemitones = slideTechnique.type === 'slide-up' ? -2 : 2;
       startFrequency = frequency * (2 ** (slideOffsetSemitones / 12));
     }
@@ -240,12 +246,13 @@ export function buildSyntheticPluckVoiceMessage(
   const gain = getNoteVolumeGain(volume) * (isGhost ? GHOST_NOTE_GAIN_FACTOR : 1);
 
   return {
-    durationSeconds: getNoteDurationSeconds(note),
+    durationSeconds,
     frequency,
     gain,
     ...(isHarmonic ? { isHarmonic: true } : {}),
     ...(isLegato ? { isLegato: true } : {}),
     ...(isVibrato ? { isVibrato: true } : {}),
+    ...(pitchCurve ? { pitchCurve } : {}),
     ...(startFrequency !== undefined ? { startFrequency } : {}),
     startOffsetSeconds: getNoteStartOffsetSeconds(note),
     ...(targetFrequency !== undefined ? { targetFrequency } : {}),

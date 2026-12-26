@@ -1,3 +1,4 @@
+import * as alphaTab from '@coderline/alphatab';
 import { describe, expect, it } from 'vitest';
 import { BinaryReader } from './binaryReader';
 import {
@@ -14,6 +15,7 @@ import {
   createSyntheticGp4MultiTrackBuffer,
   createSyntheticGp4SingleTrackBuffer,
   type SyntheticGpBeatSpec,
+  type SyntheticGpNoteSpec,
   type SyntheticGpTrackSpec,
 } from './syntheticGuitarProFixtures';
 
@@ -268,6 +270,179 @@ describe('guitarProImporter', () => {
       tab.tracks[0].notes.forEach((note) => {
         expect(lines[note.sourceLine][note.sourceColumn]).toBe(String(note.fret));
       });
+    });
+  });
+
+  describe('repeats', () => {
+    const bar = (fret: number): SyntheticGpBeatSpec[] => [{ notes: [{ string: 1, fret }] }];
+    const parseBars = (
+      version: 'gp3' | 'gp4',
+      barCount: number,
+      repeats: NonNullable<Parameters<typeof buildSyntheticGuitarProBinary>[0]['repeats']>,
+    ) => {
+      const buffer = buildSyntheticGuitarProBinary({
+        version,
+        title: 'Repeats',
+        repeats,
+        tracks: [{ name: 'Guitar', program: 27, measures: Array.from({ length: barCount }, (_, index) => bar(index + 1)) }],
+      });
+      return { buffer, tab: parseGuitarProTab(buffer, `repeats.${version}`) };
+    };
+    const cases = [
+      { name: 'a section', bars: 4, repeats: [{ measure: 2, start: true }, { measure: 3, extraPasses: 1 }], order: [1, 2, 3, 2, 3, 4] },
+      { name: 'a missing start sign', bars: 3, repeats: [{ measure: 2, extraPasses: 2 }], order: [1, 2, 1, 2, 1, 2, 3] },
+      {
+        name: 'first and second endings',
+        bars: 4,
+        repeats: [{ measure: 1, start: true }, { measure: 2, extraPasses: 1, lastEndingPass: 1 }, { measure: 3, lastEndingPass: 2 }],
+        order: [1, 2, 1, 3, 4],
+      },
+      {
+        name: 'an ending shared by two passes',
+        bars: 4,
+        repeats: [{ measure: 1, start: true }, { measure: 2, extraPasses: 2, lastEndingPass: 2 }, { measure: 3, lastEndingPass: 3 }],
+        order: [1, 2, 1, 2, 1, 3, 4],
+      },
+      {
+        name: 'two sections with their own endings',
+        bars: 6,
+        repeats: [
+          { measure: 1, start: true }, { measure: 2, extraPasses: 1, lastEndingPass: 1 }, { measure: 3, lastEndingPass: 2 },
+          { measure: 4, start: true }, { measure: 5, extraPasses: 1, lastEndingPass: 1 }, { measure: 6, lastEndingPass: 2 },
+        ],
+        order: [1, 2, 1, 3, 4, 5, 4, 6],
+      },
+    ];
+
+    it.each(cases.flatMap((entry) => [{ ...entry, version: 'gp3' as const }, { ...entry, version: 'gp4' as const }]))(
+      'reads $name from $version the way alphaTab does',
+      async ({ version, bars, repeats, order }) => {
+        const { buffer, tab } = parseBars(version, bars, repeats);
+        expect((await tab).playOrder?.measures).toEqual(order);
+
+        const score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(buffer));
+        const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(new alphaTab.midi.MidiFile());
+        const generator = new alphaTab.midi.MidiFileGenerator(score, new alphaTab.Settings(), handler);
+        generator.generate();
+        expect(generator.tickLookup.masterBars.map((played) => played.masterBar.index + 1)).toEqual(order);
+      },
+    );
+
+    it('keeps each printed bar once, with its times and repeat signs', async () => {
+      const tab = await parseBars('gp4', 3, [{ measure: 2, start: true, extraPasses: 1 }]).tab;
+      expect(tab.playOrder).toEqual({ measures: [1, 2, 2, 3], measureStartsMs: [0, 500, 1000, 1500] });
+      expect(tab.tracks[0].notes.map((note) => note.fret)).toEqual([1, 2, 3]);
+      expect(tab.tabText.split('\n')).toEqual([
+        'e|---1---|---2---|---3---|',
+        'B|-------|-------|-------|',
+        'G|-------|*-----*|-------|',
+        'D|-------|*-----*|-------|',
+        'A|-------|-------|-------|',
+        'E|-------|-------|-------|',
+      ]);
+    });
+
+    it('leaves the order out for songs that play straight through', async () => {
+      expect((await parseBars('gp4', 2, []).tab).playOrder).toBeUndefined();
+      expect((await parseBars('gp4', 2, [{ measure: 1, start: true }]).tab).playOrder).toBeUndefined();
+    });
+
+    it('reads endings and D.C. jumps from newer formats', async () => {
+      const parse = (tex: string) => parseGuitarProTab(
+        buildAlphaTabGpBuffer(['\\tempo 120', '\\instrument 25', '.', tex].join('\n')),
+        'repeats.gp',
+      );
+      const endings = await parse('\\ro 1.1.1 | \\ae 1 \\rc 2 2.1.1 | \\ae 2 3.1.1');
+      expect(endings.playOrder).toEqual({ measures: [1, 2, 1, 3], measureStartsMs: [0, 2000, 4000, 6000] });
+      const daCapo = await parse('1.1.1 | \\jump fine 2.1.1 | \\jump DaCapoAlFine 3.1.1');
+      expect(daCapo.playOrder?.measures).toEqual([1, 2, 3, 1, 2]);
+    });
+  });
+
+  describe('techniques', () => {
+    type Riff = Array<Omit<SyntheticGpNoteSpec, 'string'>>;
+    const buildRiff = (version: 'gp3' | 'gp4', riff: Riff) => buildSyntheticGuitarProBinary({
+      version,
+      title: 'Techniques',
+      tracks: [{ name: 'Guitar', program: 27, measures: [riff.map((note) => ({ notes: [{ string: 1, ...note }] }))] }],
+    });
+    const topLine = (tab: Awaited<ReturnType<typeof parseGuitarProTab>>) => tab.tabText.split('\n')[0];
+    const parseTex = (body: string) => parseGuitarProTab(
+      buildAlphaTabGpBuffer(`\\tempo 120\n\\instrument 25\n.\n${body}`),
+      'techniques.gp',
+    );
+    const fullBend: SyntheticGpNoteSpec['bend'] = [[0, 0], [30, 100], [60, 100]];
+
+    const shared: Array<{ name: string; riff: Riff; line: string }> = [
+      { name: 'hammer-ons and pull-offs', riff: [{ fret: 5, hammerPull: true }, { fret: 7, hammerPull: true }, { fret: 5 }], line: 'e|---5--h7--p5---|' },
+      { name: 'slides to the next note', riff: [{ fret: 5, slide: 1 }, { fret: 12, slide: 1 }, { fret: 7 }], line: 'e|---5--/12-\\7---|' },
+      { name: 'a bend', riff: [{ fret: 12, bend: fullBend }, { fret: 5 }], line: 'e|---12b14-5---|' },
+      { name: 'a bend and release', riff: [{ fret: 7, bend: [[0, 0], [20, 100], [40, 100], [60, 0]] }, { fret: 5 }], line: 'e|---7b9r7-5---|' },
+      { name: 'a bend held at full height from the start', riff: [{ fret: 7, bend: [[0, 100], [60, 100]] }], line: 'e|---7b9-|' },
+      { name: 'a quarter-tone bend', riff: [{ fret: 7, bend: [[0, 0], [60, 25]] }], line: 'e|---7b7½-|' },
+      { name: 'a bend released on a tied note', riff: [{ fret: 7, bend: fullBend }, { fret: 0, tied: true, bend: [[0, 100], [60, 0]] }], line: 'e|---7b9r7-|' },
+      { name: 'a hammer-on that starts on a tied note', riff: [{ fret: 5 }, { fret: 0, tied: true, hammerPull: true }, { fret: 7 }], line: 'e|---5--h7---|' },
+      { name: 'a mark that leads to the same fret', riff: [{ fret: 5, hammerPull: true }, { fret: 5 }], line: 'e|---5---5---|' },
+      { name: 'a mark that leads to a muted note', riff: [{ fret: 5, hammerPull: true }, { fret: 0, dead: true }], line: 'e|---5---x---|' },
+    ];
+    const gp4Only: typeof shared = [
+      { name: 'a legato slide', riff: [{ fret: 5, slide: 2 }, { fret: 7 }], line: 'e|---5--/7---|' },
+      { name: 'slides out', riff: [{ fret: 9, slide: 3 }, { fret: 9, slide: 4 }], line: 'e|---9\\--9/--|' },
+      { name: 'slides in', riff: [{ fret: 9, slide: -1 }, { fret: 9, slide: -2 }], line: 'e|--/9--\\9---|' },
+    ];
+
+    it.each([
+      ...shared.flatMap((entry) => [{ ...entry, version: 'gp3' as const }, { ...entry, version: 'gp4' as const }]),
+      ...gp4Only.map((entry) => ({ ...entry, version: 'gp4' as const })),
+    ])('reads $name from $version the way alphaTab does', async ({ version, riff, line }) => {
+      const buffer = buildRiff(version, riff);
+      const tab = await parseGuitarProTab(buffer, `techniques.${version}`);
+      expect(topLine(tab)).toBe(line);
+      // Any alphaTab extension sends the same bytes through alphaTab's own reader.
+      const reference = await parseGuitarProTab(buffer, 'techniques.gp5');
+      const withoutCurves = (value: typeof tab) => value.tracks[0].notes.map(({ pitchCurve: _curve, ...note }) => note);
+      expect(withoutCurves(tab)).toEqual(withoutCurves(reference));
+      // alphaTab drops the middle points of simple bends, which say when the bend arrives.
+      tab.tracks[0].notes.forEach((note, index) => {
+        const expected = reference.tracks[0].notes[index].pitchCurve;
+        expect(Boolean(note.pitchCurve)).toBe(Boolean(expected));
+        expect(note.pitchCurve ?? []).toEqual(expect.arrayContaining(expected ?? []));
+      });
+      expect(tab.tabText).toBe(reference.tabText);
+      expect(tab.flippedTabText.split('\n')[5]).toBe(line);
+    });
+
+    it('keeps the pitch movement of bends and slides out', async () => {
+      const riff: Riff = [
+        { fret: 7, bend: fullBend },
+        { fret: 0, tied: true, bend: [[0, 100], [60, 0]] },
+        { fret: 3, slide: 3 },
+      ];
+      const [bend, slide] = (await parseGuitarProTab(buildRiff('gp4', riff), 'curve.gp4')).tracks[0].notes;
+      expect(bend.techniques).toEqual([{ type: 'bend', symbol: 'b', targetFret: 9 }]);
+      expect(bend.pitchCurve?.[0]).toEqual([0, 0]);
+      expect(bend.pitchCurve).toContainEqual([0.5, 2]);
+      expect(bend.pitchCurve?.at(-1)).toEqual([1, 0]);
+      // The slide stops at the open string.
+      expect(slide.pitchCurve).toEqual([[0.75, 0], [1, -3]]);
+    });
+
+    it('points the highlight at the fret, not at its symbols', async () => {
+      const tab = await parseGuitarProTab(
+        buildRiff('gp4', [{ fret: 12, bend: fullBend, slide: 1 }, { fret: 15, hammerPull: true }, { fret: 12 }]),
+        'columns.gp4',
+      );
+      tab.tracks[0].notes.forEach((note) => {
+        const fret = String(note.fret);
+        expect(tab.tabText.split('\n')[note.sourceLine].slice(note.sourceColumn, note.sourceColumn + fret.length)).toBe(fret);
+      });
+    });
+
+    it('reads techniques from newer formats', async () => {
+      const tab = await parseTex('5.1{h}.4 7.1{sl}.4 9.1{b (0 4)}.4 12.1.4 | 5.1{ss}.4 7.1.4 9.1{sod}.4 9.1{sib}.4');
+      expect(topLine(tab)).toBe('e|---5--h7--/9b11-12--|---5--/7---9\\-/9---|');
+      expect(tab.tracks[0].notes[1].techniques).toEqual([{ type: 'hammer-on', symbol: 'h', fromFret: 5 }]);
+      expect(tab.tracks[0].notes[2].pitchCurve).toEqual([[0, 0], [1, 2]]);
     });
   });
 

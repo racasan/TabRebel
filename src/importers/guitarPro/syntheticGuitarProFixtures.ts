@@ -5,6 +5,11 @@ export interface SyntheticGpNoteSpec {
   fret: number;
   dead?: boolean;
   tied?: boolean;
+  /** Bend points as stored in the file: position from 0 to 60, and 100 for a whole step. */
+  bend?: Array<[position: number, value: number]>;
+  hammerPull?: boolean;
+  /** Slide code as stored in GP4 files. GP3 files can only mark a slide to the next note. */
+  slide?: number;
 }
 
 export interface SyntheticGpBeatSpec {
@@ -27,6 +32,8 @@ export interface SyntheticGpSongSpec {
   artist?: string;
   tempo?: number;
   timeSignatures?: Array<{ measure: number; numerator: number; denominator: number }>;
+  /** Repeat signs by bar. `extraPasses` and `lastEndingPass` are stored the way the file format counts them. */
+  repeats?: Array<{ measure: number; start?: boolean; extraPasses?: number; lastEndingPass?: number }>;
   tracks: SyntheticGpTrackSpec[];
 }
 
@@ -144,13 +151,19 @@ export function buildSyntheticGuitarProBinary(spec: SyntheticGpSongSpec): ArrayB
   );
   for (let measure = 1; measure <= measureCount; measure += 1) {
     const sig = signaturesByMeasure.get(measure);
+    const repeat = spec.repeats?.find((candidate) => candidate.measure === measure);
+    writer.writeUnsignedByte(
+      (sig ? 0x03 : 0) // numerator + denominator
+      | (repeat?.start ? 0x04 : 0)
+      | (repeat?.extraPasses === undefined ? 0 : 0x08)
+      | (repeat?.lastEndingPass === undefined ? 0 : 0x10),
+    );
     if (sig) {
-      writer.writeUnsignedByte(0x03); // numerator + denominator flags
       writer.writeByte(sig.numerator);
       writer.writeByte(sig.denominator);
-    } else {
-      writer.writeUnsignedByte(0);
     }
+    if (repeat?.extraPasses !== undefined) writer.writeByte(repeat.extraPasses);
+    if (repeat?.lastEndingPass !== undefined) writer.writeUnsignedByte(repeat.lastEndingPass);
   }
 
   // Track definitions
@@ -197,9 +210,28 @@ export function buildSyntheticGuitarProBinary(spec: SyntheticGpSongSpec): ArrayB
         for (let bit = 6; bit >= 0; bit -= 1) {
           const note = notesByBit.get(bit);
           if (!note) continue;
-          writer.writeUnsignedByte(0x20); // note type + fret present
+          const hasEffects = Boolean(note.bend || note.hammerPull || note.slide);
+          writer.writeUnsignedByte(0x20 | (hasEffects ? 0x08 : 0)); // note type + fret present
           writer.writeUnsignedByte(note.dead ? 0x03 : note.tied ? 0x02 : 0x01);
           writer.writeByte(note.fret);
+          if (!hasEffects) continue;
+          writer.writeUnsignedByte(
+            (note.bend ? 0x01 : 0)
+            | (note.hammerPull ? 0x02 : 0)
+            | (note.slide && spec.version === 'gp3' ? 0x04 : 0),
+          );
+          if (spec.version === 'gp4') writer.writeUnsignedByte(note.slide ? 0x08 : 0);
+          if (note.bend) {
+            writer.writeByte(1); // bend type
+            writer.writeInt(100); // height
+            writer.writeInt(note.bend.length);
+            note.bend.forEach(([position, value]) => {
+              writer.writeInt(position);
+              writer.writeInt(value);
+              writer.writeByte(0); // vibrato
+            });
+          }
+          if (note.slide && spec.version === 'gp4') writer.writeByte(note.slide);
         }
       }
     }

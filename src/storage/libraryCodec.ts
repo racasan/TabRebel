@@ -5,6 +5,8 @@ import type {
   StringNumber,
   TabBlock,
   TabNoteEvent,
+  TabPitchPoint,
+  TabPlayOrder,
   TabTechnique,
   TabTempoChange,
   TabTimeSignature,
@@ -23,6 +25,7 @@ type PackedNote = [
   measure: number | null,
   beat: number | null,
   techniques?: TabTechnique[],
+  pitchCurve?: TabPitchPoint[],
 ];
 
 type UnknownRecord = Record<string, unknown>;
@@ -47,6 +50,7 @@ export function unpackImportedTab(value: unknown): ImportedTab | null {
     originalText,
     flippedText: _flippedText,
     notes: _notes,
+    playOrder,
     ...rest
   } = value;
   const tabText = value.tabText;
@@ -69,6 +73,7 @@ export function unpackImportedTab(value: unknown): ImportedTab | null {
     tempo: unpackTempo(value.tempo),
     ...(timeSignatures.length > 0 ? { timeSignatures } : {}),
     ...(tempoChanges.length > 0 ? { tempoChanges } : {}),
+    ...(isPlayOrder(playOrder) ? { playOrder } : {}),
     tracks: value.tracks.map(unpackTrack).filter((track): track is TabTrack => track !== null),
     blocks: unpackBlocks(value.blocks, tabText),
     chordDiagrams: filterRecords(value.chordDiagrams, isChordDiagram),
@@ -104,7 +109,8 @@ function packNote(note: TabNoteEvent): PackedNote {
     note.measure ?? null,
     note.beat ?? null,
   ];
-  if (note.techniques && note.techniques.length > 0) packed.push(note.techniques);
+  if (note.techniques?.length || note.pitchCurve) packed.push(note.techniques ?? []);
+  if (note.pitchCurve) packed.push(note.pitchCurve);
   return packed;
 }
 
@@ -140,11 +146,12 @@ function unpackNote(value: unknown, trackId: string, noteIndex: number): TabNote
         measure: value[6],
         beat: value[7],
         techniques: value[8],
+        pitchCurve: value[9],
       }
     : isRecord(value) ? value : null;
   if (!fields) return null;
 
-  const { string, fret, startMs, durationMs, sourceLine, sourceColumn, measure, beat, techniques } = fields;
+  const { string, fret, startMs, durationMs, sourceLine, sourceColumn, measure, beat, techniques, pitchCurve } = fields;
   if (
     !isStringNumber(string) ||
     !isFiniteNumber(fret) ||
@@ -169,6 +176,7 @@ function unpackNote(value: unknown, trackId: string, noteIndex: number): TabNote
     sourceLine,
     sourceColumn,
     ...(validTechniques.length > 0 ? { techniques: validTechniques } : {}),
+    ...(isPitchCurve(pitchCurve) ? { pitchCurve } : {}),
   };
 }
 
@@ -217,6 +225,23 @@ function isTimeSignature(value: UnknownRecord): boolean {
 function isTempoChange(value: UnknownRecord): boolean {
   const change = value as Partial<TabTempoChange>;
   return isFiniteNumber(change.startMs) && isFiniteNumber(change.bpm) && change.bpm > 0;
+}
+
+function isPlayOrder(value: unknown): value is TabPlayOrder {
+  if (!isRecord(value)) return false;
+  const { measures, measureStartsMs } = value;
+  return Array.isArray(measures)
+    && Array.isArray(measureStartsMs)
+    && measureStartsMs.every(isFiniteNumber)
+    && measures.every((measure) => (
+      Number.isInteger(measure) && measure >= 1 && measure < measureStartsMs.length
+    ));
+}
+
+function isPitchCurve(value: unknown): value is TabPitchPoint[] {
+  return Array.isArray(value)
+    && value.length > 0
+    && value.every((point) => Array.isArray(point) && point.length === 2 && point.every(isFiniteNumber));
 }
 
 function isTechnique(value: UnknownRecord): boolean {

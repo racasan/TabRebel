@@ -225,6 +225,32 @@ describe('libraryStore data safety', () => {
     expect(reloadFromStorage().map((item) => item.tab.tracks[0].notes[0].fret)).toEqual([7, 5]);
   });
 
+  it('restores the playing order of repeats and drops a damaged one', () => {
+    const playOrder = { measures: [1, 1, 2], measureStartsMs: [0, 500, 1000] };
+    saveLibraryItem({ ...parseAsciiTab(riff(5), 'good.txt'), playOrder }, 120, 'normal', 'player', 0);
+    expect(reloadFromStorage()[0].tab.playOrder).toEqual(playOrder);
+
+    const damaged = { ...playOrder, measures: [1, 3] };
+    saveLibraryItem({ ...parseAsciiTab(riff(7), 'damaged.txt'), playOrder: damaged }, 120, 'normal', 'player', 0);
+    const items = reloadFromStorage();
+    expect(items.find((item) => item.tab.sourceFileName === 'damaged.txt')?.tab.playOrder).toBeUndefined();
+  });
+
+  it('restores the pitch curve of a bend and drops a damaged one', () => {
+    const tab = parseAsciiTab(riff(5), 'bend.txt');
+    const [first, second, ...others] = tab.tracks[0].notes;
+    const notes = [
+      { ...first, pitchCurve: [[0, 0], [1, 2]] as Array<[number, number]> },
+      { ...second, pitchCurve: [[0, null]] as unknown as Array<[number, number]> },
+      ...others,
+    ];
+    saveLibraryItem({ ...tab, tracks: [{ ...tab.tracks[0], notes }] }, 120, 'normal', 'player', 0);
+    const restored = reloadFromStorage()[0].tab.tracks[0].notes;
+    expect(restored[0].pitchCurve).toEqual([[0, 0], [1, 2]]);
+    expect(restored[0].techniques).toBeUndefined();
+    expect(restored[1].pitchCurve).toBeUndefined();
+  });
+
   it('stores tabs compactly and restores them unchanged', () => {
     const text = Array.from({ length: 20 }, () => riff(5)).join('\n\n');
     const tab = parseAsciiTab(text, 'song.txt');

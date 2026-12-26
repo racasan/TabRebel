@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { TabNoteEvent } from '../types/tab';
+import type { TabNoteEvent, TabPlayOrder } from '../types/tab';
 
 export interface PlaybackStep {
   id: string;
@@ -14,6 +14,13 @@ export interface PlaybackStep {
  * 'stepped' plays each step for its longest note, for ASCII tabs that have no rhythm.
  */
 export type PlaybackTiming = 'stepped' | 'written';
+
+/** One step as it is played, when repeats play some steps more than once. */
+export interface PlayedStep {
+  stepIndex: number;
+  /** Time until the next played step. */
+  durationMs: number;
+}
 
 export interface PlaybackLoopRange {
   startStepIndex: number;
@@ -61,6 +68,8 @@ export interface PlaybackEngineState {
   stepBackward: () => void;
   stepForward: () => void;
   steps: PlaybackStep[];
+  /** The next steps to be heard, following repeats unless a loop range is playing. */
+  getUpcomingSteps: (count: number) => PlaybackStep[];
   subscribeToStepStart: (listener: PlaybackStepListener) => () => void;
   toggleLoop: () => void;
   /** Stops and leaves the current loop range, if there is one. */
@@ -92,6 +101,36 @@ export function buildPlaybackSteps(
           : {}),
       };
     });
+}
+
+/** Lists every step in the order it is heard, with rests kept across each jump. */
+export function buildPlayedSteps(steps: PlaybackStep[], playOrder: TabPlayOrder): PlayedStep[] {
+  const stepIndexesByMeasure = new Map<number, number[]>();
+  steps.forEach((step, stepIndex) => {
+    const measure = step.notes[0]?.measure;
+    if (measure === undefined) return;
+    const stepIndexes = stepIndexesByMeasure.get(measure);
+    if (stepIndexes) stepIndexes.push(stepIndex);
+    else stepIndexesByMeasure.set(measure, [stepIndex]);
+  });
+
+  const played: Array<{ stepIndex: number; startMs: number; barEndMs: number }> = [];
+  let barStartMs = 0;
+  playOrder.measures.forEach((measure) => {
+    const writtenStartMs = playOrder.measureStartsMs[measure - 1];
+    const barEndMs = barStartMs + playOrder.measureStartsMs[measure] - writtenStartMs;
+    stepIndexesByMeasure.get(measure)?.forEach((stepIndex) => {
+      played.push({ stepIndex, startMs: barStartMs + steps[stepIndex].startMs - writtenStartMs, barEndMs });
+    });
+    barStartMs = barEndMs;
+  });
+
+  // Grace notes can start just before their bar.
+  played.sort((a, b) => a.startMs - b.startMs);
+  return played.map(({ stepIndex, startMs, barEndMs }, index) => ({
+    stepIndex,
+    durationMs: (played[index + 1]?.startMs ?? barEndMs) - startMs,
+  }));
 }
 
 export function getPlaybackStepIntervalMs(tempo: number): number {
@@ -186,14 +225,28 @@ export function getNextPlaybackStep({
   };
 }
 
+function findPlayedPosition(playedSteps: PlayedStep[], stepIndex: number): number | null {
+  const position = playedSteps.findIndex((played) => played.stepIndex === stepIndex);
+  return position === -1 ? null : position;
+}
+
 export function usePlaybackEngine(
   notes: TabNoteEvent[],
   tempo: number,
   timing: PlaybackTiming = 'stepped',
+  playOrder?: TabPlayOrder,
 ): PlaybackEngineState {
   const steps = useMemo(() => buildPlaybackSteps(notes, timing), [notes, timing]);
+  const playedSteps = useMemo(
+    () => (playOrder ? buildPlayedSteps(steps, playOrder) : []),
+    [playOrder, steps],
+  );
   const stepListenersRef = useRef(new Set<PlaybackStepListener>());
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
+  // Which pass of a repeat is playing. Null means the first time the current step is heard.
+  const [playedPosition, setPlayedPosition] = useState<number | null>(null);
+  // Changes on every advance, so a step that follows itself still gets a new timer.
+  const [advanceCount, setAdvanceCount] = useState(0);
   const [isLoopEnabled, setIsLoopEnabled] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isCountingIn, setIsCountingIn] = useState(false);
@@ -217,6 +270,13 @@ export function usePlaybackEngine(
   isPlayingRef.current = isPlaying;
   loopRangeRef.current = loopRange;
   isLoopEnabledRef.current = isLoopEnabled;
+  const activePlayedPosition = useMemo(() => {
+    if (loopRange) return null;
+    if (playedPosition !== null && playedSteps[playedPosition]?.stepIndex === currentStepIndex) {
+      return playedPosition;
+    }
+    return findPlayedPosition(playedSteps, currentStepIndex);
+  }, [currentStepIndex, loopRange, playedPosition, playedSteps]);
   const emitStepStart = useCallback((stepIndex: number, reason: PlaybackStepReason) => {
     const safeStepIndex = clampPlaybackStep(stepIndex, steps.length);
     const step = steps[safeStepIndex];
@@ -266,7 +326,12 @@ export function usePlaybackEngine(
     }
 
     const nowMs = performance.now();
-    const durationMs = getPlaybackStepDurationMs(steps[currentStepIndex], tempo, playbackRate);
+    const getDurationMs = (stepIndex: number, position: number | null) => (
+      position === null
+        ? getPlaybackStepDurationMs(steps[stepIndex], tempo, playbackRate)
+        : playedSteps[position].durationMs / clampPlaybackRate(playbackRate)
+    );
+    const durationMs = getDurationMs(currentStepIndex, activePlayedPosition);
     const timingKey = `${tempo}:${playbackRate}`;
     if (
       playbackDeadlineRef.current === null ||
@@ -281,37 +346,56 @@ export function usePlaybackEngine(
 
     const timeout = window.setTimeout(() => {
       const next = getNextPlaybackStep({
-        currentStepIndex,
-        stepCount: steps.length,
+        currentStepIndex: activePlayedPosition ?? currentStepIndex,
+        stepCount: activePlayedPosition === null ? steps.length : playedSteps.length,
         loopEnabled: isLoopEnabled,
         loopRange,
       });
+      // A bar that is never played has no position, so playback runs on until one that is.
+      const nextStepIndex = activePlayedPosition === null
+        ? next.nextStepIndex
+        : playedSteps[next.nextStepIndex].stepIndex;
+      const nextPosition = activePlayedPosition === null
+        ? (loopRange ? null : findPlayedPosition(playedSteps, nextStepIndex))
+        : next.nextStepIndex;
       if (next.didCompleteLoop) setCompletedLoopCount((count) => count + 1);
       if (next.shouldContinuePlaying) {
-        const nextDurationMs = getPlaybackStepDurationMs(
-          steps[next.nextStepIndex],
-          tempo,
-          playbackRate,
-        );
+        const nextDurationMs = getDurationMs(nextStepIndex, nextPosition);
         playbackDeadlineRef.current = getFollowingPlaybackDeadlineMs({
           previousDeadlineMs: currentDeadlineMs,
           nextDurationMs,
           nowMs: performance.now(),
         });
-        playbackDeadlineStepRef.current = next.nextStepIndex;
-        emitStepStart(next.nextStepIndex, 'natural');
+        playbackDeadlineStepRef.current = nextStepIndex;
+        emitStepStart(nextStepIndex, 'natural');
+        setAdvanceCount((count) => count + 1);
       } else {
         invalidatePlaybackClock();
         hasReachedEndRef.current = true;
       }
       isPlayingRef.current = next.shouldContinuePlaying;
-      currentStepIndexRef.current = next.nextStepIndex;
+      currentStepIndexRef.current = nextStepIndex;
       setIsPlaying(next.shouldContinuePlaying);
-      setCurrentStepIndex(next.nextStepIndex);
+      setPlayedPosition(nextPosition);
+      setCurrentStepIndex(nextStepIndex);
     }, getAbsoluteTimerDelayMs(currentDeadlineMs, nowMs));
 
     return () => window.clearTimeout(timeout);
-  }, [currentStepIndex, emitStepStart, invalidatePlaybackClock, isLoopEnabled, isPlaying, loopRange, playbackRate, steps, tempo, transportRevision]);
+  }, [
+    activePlayedPosition,
+    advanceCount,
+    currentStepIndex,
+    emitStepStart,
+    invalidatePlaybackClock,
+    isLoopEnabled,
+    isPlaying,
+    loopRange,
+    playbackRate,
+    playedSteps,
+    steps,
+    tempo,
+    transportRevision,
+  ]);
 
   useEffect(() => {
     if (!isCountingIn) {
@@ -358,6 +442,7 @@ export function usePlaybackEngine(
       const nextStepIndex = clampPlaybackStep(stepIndex, steps.length);
       if (isPlayingRef.current) emitStepStart(nextStepIndex, 'seek');
       currentStepIndexRef.current = nextStepIndex;
+      setPlayedPosition(null);
       setCurrentStepIndex(nextStepIndex);
       setTransportRevision((revision) => revision + 1);
     },
@@ -376,6 +461,7 @@ export function usePlaybackEngine(
     if (steps.length > 0) {
       if (shouldStartOver) {
         currentStepIndexRef.current = 0;
+        setPlayedPosition(null);
         setCurrentStepIndex(0);
       }
       emitStepStart(currentStepIndexRef.current, 'play');
@@ -405,6 +491,7 @@ export function usePlaybackEngine(
       setCompletedLoopCount(0);
       setTransportRevision((revision) => revision + 1);
       currentStepIndexRef.current = startStepIndex;
+      setPlayedPosition(null);
       setCurrentStepIndex(startStepIndex);
       if (countInBeats > 0) {
         setCountInRemaining(clampCountInBeats(countInBeats));
@@ -439,6 +526,7 @@ export function usePlaybackEngine(
     if (resetLoopRange) clearLoopRange();
     const restartStepIndex = resetLoopRange ? 0 : (loopRangeRef.current?.startStepIndex ?? 0);
     currentStepIndexRef.current = restartStepIndex;
+    setPlayedPosition(null);
     setCurrentStepIndex(restartStepIndex);
     setCompletedLoopCount(0);
     setTransportRevision((revision) => revision + 1);
@@ -461,6 +549,7 @@ export function usePlaybackEngine(
     currentStepIndexRef.current = 0;
     setIsPlaying(false);
     cancelCountIn();
+    setPlayedPosition(null);
     setCurrentStepIndex(0);
     clearLoopRange();
     setCompletedLoopCount(0);
@@ -479,6 +568,13 @@ export function usePlaybackEngine(
     setIsLoopEnabled((enabled) => !enabled);
   }, []);
   const activeNotes = steps[currentStepIndex]?.notes ?? [];
+  const getUpcomingSteps = useCallback((count: number) => (
+    activePlayedPosition === null
+      ? steps.slice(currentStepIndex + 1, currentStepIndex + 1 + count)
+      : playedSteps
+          .slice(activePlayedPosition + 1, activePlayedPosition + 1 + count)
+          .map(({ stepIndex }) => steps[stepIndex])
+  ), [activePlayedPosition, currentStepIndex, playedSteps, steps]);
 
   return useMemo(() => ({
     activeNotes,
@@ -501,6 +597,7 @@ export function usePlaybackEngine(
     stepBackward,
     stepForward,
     steps,
+    getUpcomingSteps,
     subscribeToStepStart,
     toggleLoop,
   }), [
@@ -508,6 +605,7 @@ export function usePlaybackEngine(
     completedLoopCount,
     countInRemaining,
     currentStepIndex,
+    getUpcomingSteps,
     isCountingIn,
     isLoopEnabled,
     isPlaying,

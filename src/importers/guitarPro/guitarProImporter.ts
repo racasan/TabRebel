@@ -4,12 +4,22 @@ import type {
   StringNumber,
   TabBlock,
   TabNoteEvent,
+  TabPlayOrder,
   TabTempoChange,
   TabTimeSignature,
   TabTrack,
 } from '../../types/tab';
 import { NO_COMPATIBLE_GUITAR_TRACK_WARNING } from '../importValidation';
+import { getLegacyAlternateEndings, getPlayedBars, NO_BAR_MARKS, type GpBarMarks } from './barOrder';
 import { BinaryReader } from './binaryReader';
+import {
+  addNoteEffects,
+  getNoteTechniques,
+  linkNextNotes,
+  NO_NOTE_EFFECTS,
+  type GpNote,
+  type GpNoteEffects,
+} from './noteTechniques';
 import { sanitizeImportedTrackName } from './trackName';
 
 type GuitarProExtension = 'gp3' | 'gp4';
@@ -31,17 +41,6 @@ interface GpTrack {
   notes: GpNote[];
 }
 
-// Positions stay in ticks until the whole file is read, because a tempo change in one
-// track applies to every track.
-interface GpNote {
-  string: StringNumber;
-  fret: number;
-  startTick: number;
-  endTick: number;
-  measure: number;
-  beat: number;
-}
-
 interface GpTempoChange {
   tick: number;
   bpm: number;
@@ -59,6 +58,9 @@ interface GpSong {
   tempoChanges: GpTempoChange[];
   tracks: GpTrack[];
   measureCount: number;
+  bars: GpBarMarks[];
+  /** Start of each bar, followed by the end of the last one. */
+  barStartTicks: number[];
   timeSignatures: TabTimeSignature[];
   warnings: string[];
 }
@@ -86,6 +88,13 @@ const MAX_BPM = 260;
 const QUARTER_TICKS = 960;
 const MIN_NOTE_DURATION_MS = 60;
 const DEAD_NOTE_FRET = -1;
+type SlideDirection = 'up' | 'down';
+// Slide codes used by GP3 and GP4 files. 1 and 2 slide to the next note.
+const LEGACY_SLIDES_IN: Record<number, SlideDirection | undefined> = { [-1]: 'up', [-2]: 'down' };
+const LEGACY_SLIDES_OUT: Record<number, SlideDirection | undefined> = { 3: 'down', 4: 'up' };
+// The same slides as alphaTab numbers them in SlideInType and SlideOutType.
+const SLIDES_IN: Record<number, SlideDirection | undefined> = { 1: 'up', 2: 'down' };
+const SLIDES_OUT: Record<number, SlideDirection | undefined> = { 3: 'up', 4: 'down' };
 
 export function isSupportedGuitarProFile(fileName: string): boolean {
   const extension = fileName.split('.').pop()?.toLowerCase() ?? '';
@@ -175,7 +184,7 @@ interface TrackChoiceContext {
   supplementalText: string;
 }
 
-function buildTrackChoices(context: TrackChoiceContext): GuitarProTrackChoice[] {
+async function buildTrackChoices(context: TrackChoiceContext): Promise<GuitarProTrackChoice[]> {
   const compatibleTracks = context.song.tracks.filter(isCompatibleGuitarTrack);
   const skippedTrackCount = context.song.tracks.length - compatibleTracks.length;
   const warnings = [...context.song.warnings];
@@ -187,9 +196,14 @@ function buildTrackChoices(context: TrackChoiceContext): GuitarProTrackChoice[] 
   const importedAt = new Date().toISOString();
   const tempoMap = buildTempoMap(context.song);
   const tempoChanges: TabTempoChange[] = tempoMap.map(({ startMs, bpm }) => ({ startMs, bpm }));
+  const playedBars = await getPlayedBars(context.song.bars);
+  const playOrder: TabPlayOrder | null = playedBars && {
+    measures: playedBars,
+    measureStartsMs: context.song.barStartTicks.map((tick) => tickToMs(tick, tempoMap)),
+  };
 
   return compatibleTracks.map((sourceTrack) => {
-    const rendered = renderTab(sourceTrack, context.song.measureCount, tempoMap);
+    const rendered = renderTab(sourceTrack, context.song.bars, tempoMap);
     const tuning = sourceTrack.tuningValues.map(noteNameFromMidi);
     const name = sanitizeImportedTrackName(sourceTrack.name, sourceTrack.sourceTrackNumber);
     const track: TabTrack = {
@@ -213,6 +227,7 @@ function buildTrackChoices(context: TrackChoiceContext): GuitarProTrackChoice[] 
       tempo: { bpm: tempoMap[0].bpm, source: 'imported' },
       ...(tempoChanges.length > 1 ? { tempoChanges } : {}),
       timeSignatures: context.song.timeSignatures,
+      ...(playOrder ? { playOrder } : {}),
       tracks: [track],
       blocks: [rendered.block],
       chordDiagrams: [],
@@ -251,6 +266,10 @@ interface AlphaTabMasterBar {
   start: number;
   tempoAutomations: Array<{ value: number; ratioPosition: number }>;
   calculateDuration(): number;
+  isRepeatStart: boolean;
+  repeatCount: number;
+  alternateEndings: number;
+  directions: Set<number> | null;
   timeSignatureNumerator: number;
   timeSignatureDenominator: number;
 }
@@ -291,11 +310,18 @@ interface AlphaTabNote {
   isDead: boolean;
   isTieDestination: boolean;
   tieOrigin: AlphaTabNote | null;
+  hasBend: boolean;
+  bendPoints: Array<{ offset: number; value: number }> | null;
+  hammerPullDestination: AlphaTabNote | null;
+  slideInType: number;
+  slideOutType: number;
+  slideTarget: AlphaTabNote | null;
 }
 
 function readAlphaTabSong(score: AlphaTabScore, tempo: number): GpSong {
   const warnings: string[] = [];
   const tracks = score.tracks.map((track) => readAlphaTabTrack(track, warnings));
+  const lastBar = score.masterBars[score.masterBars.length - 1];
 
   return {
     title: score.title,
@@ -308,6 +334,16 @@ function readAlphaTabSong(score: AlphaTabScore, tempo: number): GpSong {
     }))),
     tracks,
     measureCount: score.masterBars.length,
+    bars: score.masterBars.map((bar) => ({
+      isRepeatStart: bar.isRepeatStart,
+      repeatCount: bar.repeatCount,
+      alternateEndings: bar.alternateEndings,
+      directions: bar.directions ?? NO_BAR_MARKS.directions,
+    })),
+    barStartTicks: [
+      ...score.masterBars.map((bar) => bar.start),
+      ...(lastBar ? [lastBar.start + lastBar.calculateDuration()] : []),
+    ],
     timeSignatures: getAlphaTabTimeSignatures(score.masterBars),
     warnings,
   };
@@ -352,8 +388,10 @@ function readAlphaTabTrack(track: AlphaTabTrack, warnings: string[]): GpTrack {
           const tiedNote = note.isTieDestination && note.tieOrigin
             ? notesBySource.get(note.tieOrigin)
             : undefined;
+          const effects = readAlphaTabNoteEffects(note);
           if (tiedNote) {
             tiedNote.endTick = Math.max(tiedNote.endTick, endTick);
+            addNoteEffects(tiedNote, effects, beat.absolutePlaybackStart, endTick);
             notesBySource.set(note, tiedNote);
             return;
           }
@@ -366,11 +404,20 @@ function readAlphaTabTrack(track: AlphaTabTrack, warnings: string[]): GpTrack {
             measure: bar.index + 1,
             beat: beatIndex + 1,
           };
+          addNoteEffects(importedNote, effects, importedNote.startTick, endTick);
           notes.push(importedNote);
           notesBySource.set(note, importedNote);
         });
       });
     });
+  });
+
+  notesBySource.forEach((importedNote, note) => {
+    const target = note.hammerPullDestination ?? note.slideTarget;
+    const next = target ? notesBySource.get(target) : undefined;
+    if (next && next !== importedNote && next.string === importedNote.string) {
+      next.reachedFrom = { fret: importedNote.fret, isSlide: note.slideTarget === target };
+    }
   });
 
   if (track.staves.length > 1) {
@@ -385,6 +432,16 @@ function readAlphaTabTrack(track: AlphaTabTrack, warnings: string[]): GpTrack {
     capo: Math.max(0, staff?.capo ?? 0),
     instrumentProgram: track.playbackInfo.program,
     notes,
+  };
+}
+
+function readAlphaTabNoteEffects(note: AlphaTabNote): GpNoteEffects {
+  return {
+    bend: note.hasBend
+      ? (note.bendPoints ?? []).map(({ offset, value }) => ({ position: offset / 60, semitones: value / 2 }))
+      : [],
+    slideIn: SLIDES_IN[note.slideInType],
+    slideOut: SLIDES_OUT[note.slideOutType],
   };
 }
 
@@ -470,6 +527,7 @@ function readGuitarProSong(buffer: ArrayBuffer, version: GuitarProVersion): GpSo
   const trackCount = reader.readInt();
   const timeSignatures: TabTimeSignature[] = [];
   const measureTicks: number[] = [];
+  const bars: GpBarMarks[] = [];
   let numerator = 4;
   let denominator = 4;
 
@@ -482,11 +540,20 @@ function readGuitarProSong(buffer: ArrayBuffer, version: GuitarProVersion): GpSo
       timeSignatures.push({ measure: measure + 1, numerator, denominator });
     }
     measureTicks.push((numerator * QUARTER_TICKS * 4) / denominator);
+    bars.push({
+      ...NO_BAR_MARKS,
+      isRepeatStart: header.isRepeatStart,
+      repeatCount: header.repeatCount,
+      alternateEndings: header.lastEndingPass === undefined
+        ? 0
+        : getLegacyAlternateEndings(header.lastEndingPass, bars),
+    });
   }
 
   const tracks = Array.from({ length: trackCount }, (_, index) => readTrack(reader, index + 1, channelPrograms));
 
   const tempoChanges: GpTempoChange[] = [];
+  const barStartTicks = [0];
   let measureStartTick = 0;
   for (let measure = 0; measure < measureCount; measure += 1) {
     // Tracks without content store one placeholder beat, so the written beats decide how
@@ -504,7 +571,9 @@ function readGuitarProSong(buffer: ArrayBuffer, version: GuitarProVersion): GpSo
       }));
     }
     measureStartTick += writtenTicks || measureTicks[measure];
+    barStartTicks.push(measureStartTick);
   }
+  tracks.forEach((track) => linkNextNotes(track.notes));
 
   return {
     title: info.title,
@@ -514,6 +583,8 @@ function readGuitarProSong(buffer: ArrayBuffer, version: GuitarProVersion): GpSo
     tempoChanges,
     tracks,
     measureCount,
+    bars,
+    barStartTicks,
     timeSignatures,
     warnings,
   };
@@ -557,12 +628,22 @@ function readChannels(reader: BinaryReader): number[] {
   return programs;
 }
 
-function readMeasureHeader(reader: BinaryReader): { numerator?: number; denominator?: number } {
+interface MeasureHeader {
+  numerator?: number;
+  denominator?: number;
+  isRepeatStart: boolean;
+  repeatCount: number;
+  lastEndingPass?: number;
+}
+
+function readMeasureHeader(reader: BinaryReader): MeasureHeader {
   const flags = reader.readUnsignedByte();
   const numerator = (flags & 0x01) !== 0 ? reader.readByte() : undefined;
   const denominator = (flags & 0x02) !== 0 ? reader.readByte() : undefined;
-  if ((flags & 0x08) !== 0) reader.readByte();
-  if ((flags & 0x10) !== 0) reader.readUnsignedByte();
+  const isRepeatStart = (flags & 0x04) !== 0;
+  // The file counts the extra passes, not the first one.
+  const repeatCount = (flags & 0x08) !== 0 ? Math.max(0, reader.readByte()) + 1 : 0;
+  const lastEndingPass = (flags & 0x10) !== 0 ? reader.readUnsignedByte() : undefined;
   if ((flags & 0x20) !== 0) {
     reader.readStringByteSizeOfInteger();
     reader.skip(4);
@@ -571,7 +652,7 @@ function readMeasureHeader(reader: BinaryReader): { numerator?: number; denomina
     reader.readByte();
     reader.skip(1);
   }
-  return { numerator, denominator };
+  return { numerator, denominator, isRepeatStart, repeatCount, lastEndingPass };
 }
 
 function normalizeTimeSignatureValue(value: number | undefined, fallback: number): number {
@@ -662,17 +743,22 @@ function readBeat(
     const fileStringNumber = 6 - bit + 1;
     if ((stringFlags & (1 << bit)) === 0 || fileStringNumber > track.tuningValues.length) continue;
 
-    const { fret, isTied } = readNote(reader, extension);
+    const { fret, isTied, effects } = readNote(reader, extension);
     if (track.tuningValues.length !== 6) continue;
 
     const string = fileStringNumber as StringNumber;
     const endTick = startTick + durationTicks;
     if (isTied) {
       const tiedNote = findPreviousNote(track, string);
-      if (tiedNote) tiedNote.endTick = endTick;
+      if (tiedNote) {
+        tiedNote.endTick = endTick;
+        addNoteEffects(tiedNote, effects, startTick, endTick);
+      }
       continue;
     }
-    track.notes.push({ string, fret, startTick, endTick, measure, beat });
+    const note: GpNote = { string, fret, startTick, endTick, measure, beat };
+    addNoteEffects(note, effects, startTick, endTick);
+    track.notes.push(note);
   }
 
   return { durationTicks, isPlaceholder };
@@ -691,17 +777,20 @@ function readDurationTicks(reader: BinaryReader, flags: number): number {
   return ticks;
 }
 
-function readNote(reader: BinaryReader, extension: GuitarProExtension): { fret: number; isTied: boolean } {
+function readNote(
+  reader: BinaryReader,
+  extension: GuitarProExtension,
+): { fret: number; isTied: boolean; effects: GpNoteEffects } {
   const flags = reader.readUnsignedByte();
   const noteType = (flags & 0x20) !== 0 ? reader.readUnsignedByte() : 0;
   if ((flags & 0x01) !== 0) reader.skip(2);
   if ((flags & 0x10) !== 0) reader.readByte();
   const fret = (flags & 0x20) !== 0 ? reader.readByte() : 0;
   if ((flags & 0x80) !== 0) reader.skip(2);
-  if ((flags & 0x08) !== 0) readNoteEffects(reader, extension);
+  const effects = (flags & 0x08) !== 0 ? readNoteEffects(reader, extension) : NO_NOTE_EFFECTS;
 
-  if (noteType === 0x03) return { fret: DEAD_NOTE_FRET, isTied: false };
-  return { fret: fret >= 0 && fret < 100 ? fret : 0, isTied: noteType === 0x02 };
+  if (noteType === 0x03) return { fret: DEAD_NOTE_FRET, isTied: false, effects };
+  return { fret: fret >= 0 && fret < 100 ? fret : 0, isTied: noteType === 0x02, effects };
 }
 
 function readChord(reader: BinaryReader, extension: GuitarProExtension): void {
@@ -746,25 +835,39 @@ function readBeatEffects(reader: BinaryReader, extension: GuitarProExtension): v
   if ((flags2 & 0x02) !== 0) reader.readByte();
 }
 
-function readNoteEffects(reader: BinaryReader, extension: GuitarProExtension): void {
+function readNoteEffects(reader: BinaryReader, extension: GuitarProExtension): GpNoteEffects {
   const flags1 = reader.readUnsignedByte();
   const flags2 = extension === 'gp4' ? reader.readUnsignedByte() : 0;
-  if ((flags1 & 0x01) !== 0) readBendLikeEffect(reader);
+  const bend = (flags1 & 0x01) !== 0 ? readBendLikeEffect(reader) : [];
   if ((flags1 & 0x10) !== 0) reader.skip(4);
   if ((flags2 & 0x04) !== 0) reader.readUnsignedByte();
-  if ((flags2 & 0x08) !== 0) reader.readUnsignedByte();
+  const slide = (flags2 & 0x08) !== 0 ? reader.readByte() : 0;
   if ((flags2 & 0x10) !== 0) reader.readByte();
   if ((flags2 & 0x20) !== 0) reader.skip(2);
+
+  const hasGp3Slide = extension === 'gp3' && (flags1 & 0x04) !== 0;
+  return {
+    bend,
+    slideIn: LEGACY_SLIDES_IN[slide],
+    slideOut: LEGACY_SLIDES_OUT[slide],
+    leadsTo: hasGp3Slide || slide === 1 || slide === 2
+      ? 'slide'
+      : (flags1 & 0x02) !== 0 ? 'hammer-pull' : undefined,
+  };
 }
 
-function readBendLikeEffect(reader: BinaryReader): void {
+function readBendLikeEffect(reader: BinaryReader): GpNoteEffects['bend'] {
   reader.skip(5);
   const pointCount = Math.max(0, reader.readInt());
+  const points: GpNoteEffects['bend'] = [];
   for (let index = 0; index < pointCount; index += 1) {
-    reader.readInt();
-    reader.readInt();
+    const position = reader.readInt() / 60;
+    // The file counts 100 for a whole step and only means multiples of a quarter tone.
+    const semitones = Math.trunc(reader.readInt() / 25) / 2;
     reader.readByte();
+    points.push({ position, semitones });
   }
+  return points;
 }
 
 function addWarning(warnings: string[], warning: string): void {
@@ -812,50 +915,67 @@ function isCompatibleGuitarTrack(track: GpTrack): boolean {
 }
 
 const MEASURE_LEAD_COLUMNS = 3;
-const NOTE_COLUMNS = 4;
+const MIN_NOTE_COLUMNS = 4;
+// Repeat dots go on the two middle strings, as in printed tabs: |*--5--*|
+const REPEAT_SIGN_LINES = new Set([2, 3]);
 
 function renderTab(
   track: GpTrack,
-  measureCount: number,
+  bars: readonly GpBarMarks[],
   tempoMap: GpTempoSegment[],
 ): { text: string; block: TabBlock; notes: TabNoteEvent[] } {
   const sortedNotes = [...track.notes].sort((a, b) => a.startTick - b.startTick || a.string - b.string);
-  const startsByMeasure = new Map<number, Set<number>>();
-  sortedNotes.forEach((note) => {
-    const starts = startsByMeasure.get(note.measure) ?? new Set<number>();
-    starts.add(note.startTick);
-    startsByMeasure.set(note.measure, starts);
+  const playedNotes = sortedNotes.map((note) => {
+    const startMs = tickToMs(note.startTick, tempoMap);
+    const durationMs = Math.max(MIN_NOTE_DURATION_MS, tickToMs(note.endTick, tempoMap) - startMs);
+    const isDead = note.fret === DEAD_NOTE_FRET;
+    const played = isDead
+      ? { techniques: [{ type: 'mute' as const, symbol: 'x' }], prefix: '', suffix: '' }
+      : getNoteTechniques(note);
+    return { note, startMs, durationMs, fretText: isDead ? 'x' : String(note.fret), ...played };
+  });
+  const widthsByMeasure = new Map<number, Map<number, number>>();
+  playedNotes.forEach(({ note, fretText, suffix }) => {
+    const widths = widthsByMeasure.get(note.measure) ?? new Map<number, number>();
+    const width = Math.max(MIN_NOTE_COLUMNS, fretText.length + suffix.length + 1);
+    widths.set(note.startTick, Math.max(widths.get(note.startTick) ?? 0, width));
+    widthsByMeasure.set(note.measure, widths);
   });
 
   const columnsByStart = new Map<number, number>();
   const barColumns: number[] = [];
+  const repeatColumns: number[] = [];
   let column = 0;
-  for (let measure = 1; measure <= measureCount; measure += 1) {
+  for (let measure = 1; measure <= bars.length; measure += 1) {
+    if (bars[measure - 1].isRepeatStart) repeatColumns.push(column);
     column += MEASURE_LEAD_COLUMNS;
-    startsByMeasure.get(measure)?.forEach((startTick) => {
+    widthsByMeasure.get(measure)?.forEach((width, startTick) => {
       columnsByStart.set(startTick, column);
-      column += NOTE_COLUMNS;
+      column += width;
     });
+    if (bars[measure - 1].repeatCount > 1) repeatColumns.push(column - 1);
     barColumns.push(column);
     column += 1;
   }
 
   const rawLabels = track.tuningValues.map(noteNameFromMidi);
   const labelWidth = Math.max(1, ...rawLabels.map((label) => label.length));
-  const bodies = Array.from({ length: 6 }, () => {
+  const bodies = Array.from({ length: 6 }, (_, line) => {
     const body = Array.from({ length: column }, () => '-');
     barColumns.forEach((barColumn) => { body[barColumn] = '|'; });
+    if (REPEAT_SIGN_LINES.has(line)) {
+      repeatColumns.forEach((repeatColumn) => { body[repeatColumn] = '*'; });
+    }
     return body;
   });
 
-  const notes: TabNoteEvent[] = sortedNotes.map((note, index) => {
+  const notes: TabNoteEvent[] = playedNotes.map((played, index) => {
+    const { note, startMs, durationMs, fretText, techniques, pitchCurve, prefix, suffix } = played;
     const line = note.string - 1;
     const noteColumn = columnsByStart.get(note.startTick) ?? MEASURE_LEAD_COLUMNS;
-    const isDead = note.fret === DEAD_NOTE_FRET;
-    Array.from(isDead ? 'x' : String(note.fret)).forEach((character, offset) => {
-      bodies[line][noteColumn + offset] = character;
+    Array.from(prefix + fretText + suffix).forEach((character, offset) => {
+      bodies[line][noteColumn - prefix.length + offset] = character;
     });
-    const startMs = tickToMs(note.startTick, tempoMap);
     return {
       id: `${track.id}-note-${index}`,
       trackId: track.id,
@@ -864,10 +984,11 @@ function renderTab(
       string: note.string,
       fret: note.fret,
       startMs,
-      durationMs: Math.max(MIN_NOTE_DURATION_MS, tickToMs(note.endTick, tempoMap) - startMs),
+      durationMs,
       sourceLine: line,
       sourceColumn: labelWidth + 1 + noteColumn,
-      ...(isDead ? { techniques: [{ type: 'mute', symbol: 'x' }] } : {}),
+      ...(techniques.length > 0 ? { techniques } : {}),
+      ...(pitchCurve ? { pitchCurve } : {}),
     };
   });
 

@@ -4,6 +4,7 @@ import type { PlaybackLoopRange, PlaybackStep } from '../playback/playbackEngine
 
 const TAB_BLOCK_LINE_COUNT = 6;
 const TAB_BLOCK_STRIDE = 7;
+export const MAX_ONION_SKIN_DEPTH = 4;
 
 export function getActiveTabCells(activeNotes: TabNoteEvent[]): Set<string> {
   const cells = new Set<string>();
@@ -36,7 +37,7 @@ export function getUpcomingOnionSkinNotes({
   if (steps.length === 0) return [];
 
   const requestedDepth = Number.isFinite(depth) ? Math.trunc(depth) : 1;
-  const clampedDepth = Math.min(4, Math.max(1, requestedDepth));
+  const clampedDepth = Math.min(MAX_ONION_SKIN_DEPTH, Math.max(1, requestedDepth));
   const rangeStart = range
     ? Math.min(steps.length - 1, Math.max(0, range.startStepIndex))
     : 0;

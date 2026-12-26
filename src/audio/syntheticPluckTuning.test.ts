@@ -91,4 +91,19 @@ describe('synthetic pluck tuning', () => {
     const samples = await renderWorkletVoice({ frequency, startFrequency: frequency * 2 ** (-2 / 12) });
     expect(Math.abs(getCentsError(samples, frequency))).toBeLessThan(3);
   });
+
+  it.each([
+    { name: 'a bend', points: [[0, 0], [0.1, 2]], sounding: 2 },
+    { name: 'a bend held from the start', points: [[0, 2], [1, 2]], sounding: 2 },
+    { name: 'a release', points: [[0, 2], [0.1, 0]], sounding: 0 },
+    { name: 'a slide out that has not started', points: [[0.3, 0], [0.4, -6]], sounding: 0 },
+  ])('plays $name in tune', async ({ points, sounding }) => {
+    vi.spyOn(Math, 'random').mockImplementation(createNoise());
+    const frequency = getNoteFrequency({ string: 2, fret: 7 });
+    const samples = await renderWorkletVoice({
+      frequency,
+      pitchCurve: points.map(([seconds, semitones]) => ({ seconds, ratio: 2 ** (semitones / 12) })),
+    });
+    expect(Math.abs(getCentsError(samples, frequency * 2 ** (sounding / 12)))).toBeLessThan(3);
+  });
 });

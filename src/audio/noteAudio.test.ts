@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  buildSyntheticPluckVoiceMessage,
   createGuitarAudioEngine,
   createPluckedStringSamples,
   getPlayableAudioNotes,
@@ -110,6 +111,29 @@ describe('getNoteStartOffsetSeconds', () => {
     expect(getNoteStartOffsetSeconds({ string: 1 })).toBe(0);
     expect(getNoteStartOffsetSeconds({ string: 2 })).toBe(0.003);
     expect(getNoteStartOffsetSeconds({ string: 6 })).toBe(0.015);
+  });
+});
+
+describe('buildSyntheticPluckVoiceMessage', () => {
+  const note = {
+    id: 'note', trackId: 'track', string: 1 as const, fret: 9, startMs: 0, durationMs: 2000, sourceLine: 0, sourceColumn: 0,
+  };
+
+  it('follows an imported pitch curve instead of the usual bend', () => {
+    const voice = buildSyntheticPluckVoiceMessage({
+      ...note,
+      techniques: [{ type: 'slide-up', symbol: '/', fromFret: 7 }, { type: 'bend', symbol: 'b', targetFret: 11 }],
+      pitchCurve: [[0, 0], [0.5, 12], [1, 0]],
+    }, 70);
+    expect(voice.pitchCurve).toEqual([{ seconds: 0, ratio: 1 }, { seconds: 1, ratio: 2 }, { seconds: 2, ratio: 1 }]);
+    expect(voice.targetFrequency).toBeUndefined();
+    expect(voice.startFrequency).toBeCloseTo(getNoteFrequency({ string: 1, fret: 7 }));
+  });
+
+  it('does not treat a slide out as a slide in', () => {
+    const slideOut = { ...note, techniques: [{ type: 'slide-down' as const, symbol: '\\' }] };
+    expect(buildSyntheticPluckVoiceMessage(slideOut, 70).startFrequency).toBeDefined();
+    expect(buildSyntheticPluckVoiceMessage({ ...slideOut, pitchCurve: [[0.75, 0], [1, -6]] }, 70).startFrequency).toBeUndefined();
   });
 });
 

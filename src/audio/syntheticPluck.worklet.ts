@@ -7,6 +7,11 @@ import {
   SYNTHETIC_PLUCK_ENVELOPE_POLICY,
 } from './syntheticPluckVoicePolicy';
 
+export interface SyntheticPluckPitchPoint {
+  ratio: number;
+  seconds: number;
+}
+
 export interface SyntheticPluckVoiceMessage {
   durationSeconds: number;
   frequency: number;
@@ -14,6 +19,8 @@ export interface SyntheticPluckVoiceMessage {
   isHarmonic?: boolean;
   isLegato?: boolean;
   isVibrato?: boolean;
+  /** Pitch relative to the note, moving in straight lines between points. */
+  pitchCurve?: SyntheticPluckPitchPoint[];
   startFrequency?: number;
   startOffsetSeconds: number;
   targetFrequency?: number;
@@ -41,6 +48,8 @@ interface SyntheticPluckVoice {
   inDecay: boolean;
   inRelease: boolean;
   isVibrato: boolean;
+  pitchCurve: SyntheticPluckPitchPoint[] | null;
+  pitchCurveIndex: number;
   prevSample: number;
   releaseFrames: number;
   releaseGain: number;
@@ -167,6 +176,8 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
       inDecay: false,
       inRelease: false,
       isVibrato: false,
+      pitchCurve: null,
+      pitchCurveIndex: 0,
       prevSample: 0,
       releaseFrames: this.releaseFrames,
       releaseGain: 0,
@@ -204,14 +215,17 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
         const isVibrato = Boolean(incomingVoice.isVibrato);
         const isLegato = Boolean(incomingVoice.isLegato);
         const isHarmonic = Boolean(incomingVoice.isHarmonic);
+        const pitchCurve = incomingVoice.pitchCurve?.length ? incomingVoice.pitchCurve : null;
         const hasPitchMod =
+          pitchCurve !== null ||
           Math.abs(startFreq - baseFreq) > 0.1 ||
           Math.abs(targetFreq - baseFreq) > 0.1 ||
           isVibrato;
 
-        const tuning = getSyntheticPluckTuning(startFreq, sampleRate);
+        const tuning = getSyntheticPluckTuning(startFreq * (pitchCurve?.[0].ratio ?? 1), sampleRate);
         const initDelay = Math.min(voice.delayLine.length - 2, tuning.delayLength);
-        const minFreq = Math.min(baseFreq, startFreq, targetFreq);
+        const minFreq = Math.min(baseFreq, startFreq, targetFreq)
+          * Math.min(1, ...(pitchCurve ?? []).map((point) => point.ratio));
         const maxNeededDelay = hasPitchMod
           ? Math.min(
             voice.delayLine.length - 2,
@@ -232,6 +246,8 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
         voice.targetFrequency = targetFreq;
         voice.hasPitchMod = hasPitchMod;
         voice.isVibrato = isVibrato;
+        voice.pitchCurve = pitchCurve;
+        voice.pitchCurveIndex = 0;
         voice.decayFactor = isHarmonic ? HARMONIC_DECAY : PLUCK_DECAY;
         voice.decayGain = 1;
         voice.delayIndex = 0;
@@ -302,6 +318,7 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
       const bendFrames = voice.bendFrames;
       const isVibrato = voice.isVibrato;
       const vibratoStartFrame = voice.vibratoStartFrame;
+      const pitchCurve = voice.pitchCurve;
 
       let delayIndex = voice.delayIndex;
       let writeIndex = voice.writeIndex;
@@ -312,6 +329,7 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
       let decayGain = voice.decayGain;
       let inRelease = voice.inRelease;
       let releaseGain = voice.releaseGain;
+      let pitchCurveIndex = voice.pitchCurveIndex;
 
       for (let frame = startOffset; frame < frameCount; frame += 1) {
         if (voiceFrame >= audibleFrameCount) {
@@ -365,6 +383,17 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
             const smoothBend = bendT * (2 - bendT);
             instantFrequency = baseFrequency + (targetFrequency - baseFrequency) * smoothBend;
           }
+          if (pitchCurve) {
+            const seconds = voiceFrame / sampleRate;
+            while (pitchCurveIndex + 1 < pitchCurve.length && pitchCurve[pitchCurveIndex + 1].seconds <= seconds) {
+              pitchCurveIndex += 1;
+            }
+            const from = pitchCurve[pitchCurveIndex];
+            const to = pitchCurve[pitchCurveIndex + 1];
+            instantFrequency *= to && seconds > from.seconds
+              ? from.ratio + ((to.ratio - from.ratio) * (seconds - from.seconds)) / (to.seconds - from.seconds)
+              : from.ratio;
+          }
           if (isVibrato && voiceFrame > vibratoStartFrame) {
             const vibSeconds = (voiceFrame - vibratoStartFrame) / sampleRate;
             const vibRamp = Math.min(1, vibSeconds / 0.12);
@@ -401,6 +430,7 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
       voice.decayGain = decayGain;
       voice.inRelease = inRelease;
       voice.releaseGain = releaseGain;
+      voice.pitchCurveIndex = pitchCurveIndex;
     }
 
     for (let frame = 0; frame < frameCount; frame += 1) {

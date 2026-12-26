@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.2 - 2026-12-26
+
+For Guitar Pro songs already in your library, import the file again and press **Save to library** to get the additions below.
+
+### Added
+
+- Guitar Pro bends, slides, hammer-ons, and pull-offs are imported. The tab shows them the usual way, as in `5h7`, `7/9`, and `7b9r7`, and Synthetic Pluck plays them. Bends follow the timing in the file, including releases, bends held from the start, and quarter tones.
+- Practice playback follows Guitar Pro repeats, alternate endings, and jumps such as D.C., D.S., and Coda. Repeated sections are marked with `*` in the tab. Tiny Loops still loops the bars you choose as printed.
+
+### Fixed
+
+- A loop that holds a single note no longer goes silent after one pass.
+
+### Known gaps
+
+- Guitar Pro vibrato, harmonics, palm muting, tapping, trills, and tremolo bar are not imported. Those notes play as plain notes.
+- Grace notes in GP3 and GP4 files are left out.
+- The Clean Electric sound does not play bends or slides.
+- Repeats in ASCII tabs play once.
+
 ## 0.1.1 - 2026-12-26
 
 ### Before you update

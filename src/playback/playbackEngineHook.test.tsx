@@ -2,7 +2,7 @@ import { StrictMode, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { usePlaybackEngine, type PlaybackEngineState } from './playbackEngine';
-import type { TabNoteEvent } from '../types/tab';
+import type { TabNoteEvent, TabPlayOrder } from '../types/tab';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -221,7 +221,7 @@ describe('usePlaybackEngine loop completion state', () => {
   });
 
   describe('transport edge cases', () => {
-    function mountEngine() {
+    function mountEngine(engineNotes = notes, playOrder?: TabPlayOrder) {
       vi.useFakeTimers();
       const container = document.createElement('div');
       document.body.append(container);
@@ -229,7 +229,7 @@ describe('usePlaybackEngine loop completion state', () => {
       const engineRef: { current?: PlaybackEngineState } = {};
       const events: string[] = [];
       function Harness() {
-        engineRef.current = usePlaybackEngine(notes, 120);
+        engineRef.current = usePlaybackEngine(engineNotes, 120, playOrder ? 'written' : 'stepped', playOrder);
         return null;
       }
       act(() => root.render(<Harness />));
@@ -294,6 +294,105 @@ describe('usePlaybackEngine loop completion state', () => {
       act(() => engine().play());
       expect(engine().isLoopEnabled).toBe(true);
       unmount();
+    });
+
+    it('keeps looping a range that holds a single step', () => {
+      const { advance, engine, events, unmount } = mountEngine();
+      act(() => engine().playRange({ startStepIndex: 1, endStepIndex: 1 }));
+      advance(350);
+      expect(events).toEqual(['range:1', 'natural:1', 'natural:1', 'natural:1']);
+      expect(engine().completedLoopCount).toBe(3);
+      unmount();
+    });
+
+    describe('with repeats', () => {
+      // Three 400 ms bars: notes at 0 and 100, then a note at 200 into bar 2, then one in bar 3.
+      const barNotes = [[1, 0], [1, 100], [2, 600], [3, 800]].map(([measure, startMs], index) => ({
+        ...notes[0], id: `n${index}`, measure, startMs,
+      }));
+      const order = (measures: number[]): TabPlayOrder => ({ measures, measureStartsMs: [0, 400, 800, 1200] });
+
+      it('plays repeated bars again and keeps the rests around each jump', () => {
+        const { advance, engine, events, unmount } = mountEngine(barNotes, order([1, 2, 1, 2, 3]));
+        act(() => engine().play());
+        advance(550);
+        expect(events).toEqual(['play:0', 'natural:1']);
+        advance(50);
+        expect(events.at(-1)).toBe('natural:2');
+        advance(150);
+        expect(events).toHaveLength(3);
+        advance(50);
+        expect(events.at(-1)).toBe('natural:0');
+        advance(1150);
+        expect(events.slice(1)).toEqual([1, 2, 0, 1, 2, 3].map((step) => `natural:${step}`));
+        expect(engine().isPlaying).toBe(true);
+        advance(50);
+        expect(engine().isPlaying).toBe(false);
+        unmount();
+      });
+
+      it('repeats a bar that holds a single note', () => {
+        const { advance, engine, events, unmount } = mountEngine(barNotes, order([2, 2, 2]));
+        act(() => engine().seek(2));
+        act(() => engine().play());
+        advance(1100);
+        expect(events).toEqual(['play:2', 'natural:2', 'natural:2']);
+        advance(100);
+        expect(engine().isPlaying).toBe(false);
+        unmount();
+      });
+
+      it('stays in the same pass after a pause and starts again from the first pass after a seek', () => {
+        const { advance, engine, events, unmount } = mountEngine(barNotes, order([1, 1, 2, 3]));
+        act(() => engine().play());
+        advance(400);
+        expect(events.at(-1)).toBe('natural:0');
+        act(() => engine().pause());
+        act(() => engine().play());
+        advance(700);
+        expect(events.slice(-3)).toEqual(['play:0', 'natural:1', 'natural:2']);
+
+        act(() => engine().seek(1));
+        events.length = 0;
+        advance(300);
+        expect(events).toEqual(['natural:0']);
+        unmount();
+      });
+
+      it('leaves out bars that are never played, but can start from one', () => {
+        const { advance, engine, events, unmount } = mountEngine(barNotes, order([1, 3]));
+        act(() => engine().play());
+        advance(1000);
+        expect(events).toEqual(['play:0', 'natural:1', 'natural:3']);
+
+        act(() => engine().seek(2));
+        events.length = 0;
+        act(() => engine().play());
+        advance(200);
+        expect(events).toEqual(['play:2', 'natural:3']);
+        unmount();
+      });
+
+      it('previews the notes after the jump and loops the whole song in order', () => {
+        const { advance, engine, events, unmount } = mountEngine(barNotes, order([1, 1, 3]));
+        const upcoming = () => engine().getUpcomingSteps(3).map((step) => step.notes[0].id);
+        expect(upcoming()).toEqual(['n1', 'n0', 'n1']);
+        act(() => engine().toggleLoop());
+        act(() => engine().play());
+        advance(1200);
+        expect(events.slice(-2)).toEqual(['natural:3', 'natural:0']);
+        expect(engine().completedLoopCount).toBe(1);
+        unmount();
+      });
+
+      it('plays a practice loop as written, without following repeats', () => {
+        const { advance, engine, events, unmount } = mountEngine(barNotes, order([1, 2, 1, 2, 3]));
+        act(() => engine().playRange({ startStepIndex: 1, endStepIndex: 3 }));
+        expect(engine().getUpcomingSteps(2).map((step) => step.notes[0].id)).toEqual(['n2', 'n3']);
+        advance(700);
+        expect(events).toEqual(['range:1', 'natural:2', 'natural:3']);
+        unmount();
+      });
     });
   });
 });

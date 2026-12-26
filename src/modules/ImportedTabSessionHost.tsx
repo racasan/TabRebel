@@ -23,7 +23,7 @@ import type {
   TabNoteEvent,
   ViewMode,
 } from '../types/tab';
-import { getUpcomingOnionSkinNotes } from '../utils/tabHighlight';
+import { getUpcomingOnionSkinNotes, MAX_ONION_SKIN_DEPTH } from '../utils/tabHighlight';
 import { usePlaybackKeyboardShortcuts } from '../utils/keyboardShortcuts';
 import { CapoTransposeModule } from './CapoTransposeModule';
 import { GuitarNeckModule } from './GuitarNeckModule';
@@ -204,6 +204,7 @@ export function ImportedTabSessionHost({
     notes,
     currentTempo,
     currentTab?.sourceFormat === 'guitar-pro' ? 'written' : 'stepped',
+    currentTab?.playOrder,
   );
   useGuitarAudio(
     playback,
@@ -347,8 +348,8 @@ export function ImportedTabSessionHost({
     () => (
       isPracticeOnionSkinEnabled
         ? getUpcomingOnionSkinNotes({
-            steps: playback.steps,
-            currentStepIndex: playback.currentStepIndex,
+            steps: playback.getUpcomingSteps(MAX_ONION_SKIN_DEPTH),
+            currentStepIndex: -1,
             depth: onionSkinDepth,
           })
         : EMPTY_ONION_SKIN_NOTES
@@ -356,8 +357,7 @@ export function ImportedTabSessionHost({
     [
       isPracticeOnionSkinEnabled,
       onionSkinDepth,
-      playback.currentStepIndex,
-      playback.steps,
+      playback.getUpcomingSteps,
     ],
   );
 

@@ -45,6 +45,11 @@ export function getTechniqueMarker(
     ?? getNotePitchName(note.string, note.fret, tuningMidi, pitchShiftSemitones);
 }
 
+/** Quarter-tone bends end between two frets. */
+export function formatBendFret(fret: number): string {
+  return Number.isInteger(fret) ? String(fret) : `${Math.floor(fret)}½`;
+}
+
 function getTechniqueHint(technique: TabTechnique): string {
   if (technique.type === 'hammer-on' && technique.fromFret !== undefined) {
     return `${TECHNIQUE_LABELS[technique.type]} from ${technique.fromFret}`;
@@ -59,7 +64,7 @@ function getTechniqueHint(technique: TabTechnique): string {
   }
 
   if (technique.type === 'bend' && technique.targetFret !== undefined) {
-    return `${TECHNIQUE_LABELS[technique.type]} toward ${technique.targetFret}`;
+    return `${TECHNIQUE_LABELS[technique.type]} toward ${formatBendFret(technique.targetFret)}`;
   }
 
   return TECHNIQUE_LABELS[technique.type];

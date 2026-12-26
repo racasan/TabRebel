@@ -1845,8 +1845,9 @@ describe('App navigation tabs', () => {
       })));
       expect(rampProgress()).toContain('0 of 3 loops');
       clickButtonWithTitle('Play');
+      // The loop is now one 100 ms note, so it completes twice in the same time.
       completeLoop();
-      expect(rampProgress()).toContain('1 of 3 loops');
+      expect(rampProgress()).toContain('2 of 3 loops');
 
       clickButtonWithTitle('Restart playback');
       expect(rampProgress()).toContain('0 of 3 loops');

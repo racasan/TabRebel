@@ -27,6 +27,9 @@ export interface TabTechnique {
   targetFret?: number;
 }
 
+/** A pitch reached during a note: position from 0 (start) to 1 (end), and semitones above the fret. */
+export type TabPitchPoint = [position: number, semitones: number];
+
 export interface TempoInfo {
   bpm: number;
   source: TempoSource;
@@ -44,6 +47,14 @@ export interface TabTempoChange {
   bpm: number;
 }
 
+/** Playback order for a song with repeats, endings, or jumps such as D.C. al Fine. */
+export interface TabPlayOrder {
+  /** Bar numbers in the order they are played. */
+  measures: number[];
+  /** Start time of each printed bar, followed by the end time of the last one. */
+  measureStartsMs: number[];
+}
+
 export interface TabNoteEvent {
   id: string;
   trackId: string;
@@ -56,6 +67,8 @@ export interface TabNoteEvent {
   sourceLine: number;
   sourceColumn: number;
   techniques?: TabTechnique[];
+  /** Exact pitch movement of a bend or a slide out, when the source file has it. */
+  pitchCurve?: TabPitchPoint[];
 }
 
 export interface TabTrack {
@@ -104,6 +117,8 @@ export interface ImportedTab {
   tempo: TempoInfo;
   timeSignatures?: TabTimeSignature[];
   tempoChanges?: TabTempoChange[];
+  /** Left out when the bars are played once each, in order. */
+  playOrder?: TabPlayOrder;
   tracks: TabTrack[];
   blocks: TabBlock[];
   chordDiagrams: ChordDiagram[];

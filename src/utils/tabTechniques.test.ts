@@ -36,6 +36,12 @@ describe('getTechniqueHints', () => {
   });
 });
 
+describe('quarter-tone bends', () => {
+  it('names the point between two frets', () => {
+    expect(getTechniqueHints([note({ techniques: [{ type: 'bend', symbol: 'b', targetFret: 7.5 }] })])).toEqual(['Bend toward 7½']);
+  });
+});
+
 describe('getTechniqueMarker', () => {
   it('shows pitch names for playable notes and X for muted notes', () => {
     expect(getTechniqueMarker(note({ fret: -1, techniques: [{ type: 'mute', symbol: 'x' }] }))).toBe('X');

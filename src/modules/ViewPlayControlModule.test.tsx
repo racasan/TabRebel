@@ -33,6 +33,7 @@ function playbackState(): PlaybackEngineState {
       startMs: index * 500,
     })),
     stop: action,
+    getUpcomingSteps: () => [],
     subscribeToStepStart: () => () => undefined,
     toggleLoop: action,
   };
