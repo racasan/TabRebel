@@ -1,4 +1,5 @@
 import type { ChordDiagram, ImportedTab, StringNumber, TabBlock, TabNoteEvent, TabTechnique, TempoInfo } from '../types/tab';
+import { addPalmMutes, findPalmMuteSpans, isPalmMuteLine } from './palmMuteMarks';
 
 const ASCII_EXTENSIONS = new Set(['txt', 'tab', 'text']);
 const DEFAULT_TEMPO = 120;
@@ -45,6 +46,7 @@ export function parseAsciiTab(text: string, fileName = 'Untitled tab'): Imported
     warnings.push('No tempo marking was found. Playback uses a default 120 BPM estimate.');
   }
 
+  const isTabLine = (lineIndex: number) => Boolean(parseTabLine(lines[lineIndex] ?? ''));
   let measureOffset = 0;
   let startMsOffset = 0;
   const notes = parsedBlocks.flatMap(({ block, parsedLines }, index) => {
@@ -56,6 +58,7 @@ export function parseAsciiTab(text: string, fileName = 'Untitled tab'): Imported
       measureOffset,
       startMsOffset,
     );
+    addPalmMutes(blockNotes, findPalmMuteSpans(lines, isTabLine, block.startLine, block.endLine));
     measureOffset += getBlockMeasureCount(parsedLines);
     startMsOffset += getBlockDurationMs(parsedLines);
     return blockNotes;
@@ -569,7 +572,7 @@ function detectTempo(text: string): TempoInfo {
 function inferTitle(lines: string[], fileName: string): string {
   const meaningfulLine = lines.find((line) => {
     const trimmed = line.trim();
-    return trimmed.length > 0 && !parseTabLine(trimmed) && !/bpm|tempo|q\s*=/i.test(trimmed);
+    return trimmed.length > 0 && !parseTabLine(trimmed) && !isPalmMuteLine(trimmed) && !/bpm|tempo|q\s*=/i.test(trimmed);
   });
 
   if (meaningfulLine) return meaningfulLine.trim().slice(0, 80);

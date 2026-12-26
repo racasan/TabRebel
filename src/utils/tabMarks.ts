@@ -2,6 +2,8 @@ import type { TabNoteEvent, TabTechnique } from '../types/tab';
 import { getTabBlockNumberRows, TAB_BLOCK_LINE_COUNT } from './tabGuides';
 
 const PALM_MUTE_LABEL = 'P.M.';
+/** For notes so close together that the usual label would reach the next open one. */
+const SHORT_PALM_MUTE_LABEL = 'PM';
 
 /** Rows to print above each tab block for its tremolo bar and palm muting, by the block's first row. */
 export function getTabMarksByRow(text: string, notes: TabNoteEvent[]): Map<number, string[]> {
@@ -37,15 +39,16 @@ function getPalmMuteRow(beats: TabBeat[]): string {
   let row = '';
   let start: number | null = null;
   let end = 0;
-  const closeMark = () => {
+  const closeMark = (nextColumn = Infinity) => {
     if (start === null) return;
-    const mark = end - start < PALM_MUTE_LABEL.length ? PALM_MUTE_LABEL : `${PALM_MUTE_LABEL.padEnd(end - start, '-')}|`;
+    const label = nextColumn < start + PALM_MUTE_LABEL.length ? SHORT_PALM_MUTE_LABEL : PALM_MUTE_LABEL;
+    const mark = end - start < PALM_MUTE_LABEL.length ? label : `${label.padEnd(end - start, '-')}|`;
     row = row.padEnd(start) + mark;
     start = null;
   };
   beats.forEach(([column, notes]) => {
     if (!notes.some((note) => findTechnique(note, 'palm-mute'))) {
-      closeMark();
+      closeMark(column);
       return;
     }
     start ??= column;

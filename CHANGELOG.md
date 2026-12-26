@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.8 - 2026-12-26
+
+For ASCII tabs already in your library, import or paste the tab again and press **Save to library** to get their palm muting.
+
+### Added
+
+- Palm mute marks in ASCII tabs play on both guitar sounds. TabRebel reads `P.M.` or `PM`, alone or followed by dashes or dots, as in `P.M.----|`, on a line directly above or below the strings. A mark without dashes mutes only the notes right under it. When a mark touches the tab lines on both sides, it belongs to the ones below it.
+
+### Fixed
+
+- Above notes that stand close together, a single palm mute mark is written `PM`, so it no longer reaches over the next note.
+- An ASCII tab that starts with a palm mute mark no longer gets that mark as its title.
+
 ## 0.1.7 - 2026-12-26
 
 For Guitar Pro songs already in your library, import the file again and press **Save to library** to get these grace note bends.
