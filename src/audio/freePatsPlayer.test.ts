@@ -3,6 +3,7 @@ import type { TabNoteEvent } from '../types/tab';
 import {
   createSoundFontStep,
   FREEPATS_BANK,
+  FREEPATS_LEGATO_PROGRAM,
   FREEPATS_ORIGINAL_SOUND_FONT_SHA256,
   FREEPATS_PROGRAM,
   FREEPATS_SOUND_FONT_SHA256,
@@ -39,10 +40,9 @@ describe('FreePats SoundFont playback', () => {
     ]);
 
     expect(step.bank).toBe(FREEPATS_BANK);
-    expect(step.program).toBe(FREEPATS_PROGRAM);
     expect(step.notes).toEqual([
-      { channel: 5, durationTicks: 1920, key: 40, pitch: [{ semitones: 0, ticks: 0 }], startTicks: 29, velocity: 108 },
-      { channel: 4, durationTicks: 960, key: 48, pitch: [{ semitones: 0, ticks: 0 }], startTicks: 23, velocity: 107 },
+      { channel: 5, durationTicks: 1920, key: 40, pitch: [{ semitones: 0, ticks: 0 }], program: FREEPATS_PROGRAM, startTicks: 29, velocity: 108 },
+      { channel: 4, durationTicks: 960, key: 48, pitch: [{ semitones: 0, ticks: 0 }], program: FREEPATS_PROGRAM, startTicks: 23, velocity: 107 },
     ]);
     expect(step.totalTicks).toBe(1949);
   });
@@ -58,6 +58,19 @@ describe('FreePats SoundFont playback', () => {
     expect(Math.max(...jumps)).toBeLessThan(0.05);
     expect(semitones[semitones.length - 1]).toBeCloseTo(2, 1);
     expect(bent.pitch[bent.pitch.length - 1].ticks).toBeLessThanOrEqual(483);
+  });
+
+  it('uses the unpicked sound only for notes that are not picked', () => {
+    const { notes } = createSoundFontStep([
+      note({ string: 1, techniques: [{ type: 'hammer-on', symbol: 'h', fromFret: 5 }] }),
+      note({ string: 2, techniques: [{ type: 'pull-off', symbol: 'p', fromFret: 9 }] }),
+      note({ string: 3, techniques: [{ type: 'tapping', symbol: 't' }] }),
+      note({ string: 4, techniques: [{ type: 'vibrato', symbol: '~' }] }),
+      note({ string: 5 }),
+    ]);
+    const [plain, legato] = [FREEPATS_PROGRAM, FREEPATS_LEGATO_PROGRAM];
+
+    expect(notes.map((entry) => entry.program)).toEqual([legato, legato, legato, plain, plain]);
   });
 
   it('omits muted notes and keeps playable notes', () => {
@@ -97,7 +110,7 @@ describe('FreePats SoundFont playback', () => {
       '7CB7D7BD109E618050D5622469723B192AD4B2587601CE7F7C98220017E984B8',
     );
     expect(FREEPATS_SOUND_FONT_SHA256).toBe(
-      'AE14315857EC10AFAA598861FEE1ED2D5BD752464767BB56E828441A2E379C60',
+      '3E39D100B1658AB2F6D8E2897072813C3972D5A5133EABEEC58E5A382C9DF95C',
     );
   });
 });

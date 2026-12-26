@@ -120,10 +120,10 @@ describe('FreePats alphaSynth integration', () => {
         durationTicks: 480,
         key: 48,
         pitch: [{ semitones: 0, ticks: 0 }],
+        program: FREEPATS_PROGRAM,
         startTicks: 29,
         velocity: 100,
       }],
-      program: FREEPATS_PROGRAM,
       totalTicks: 509,
     }));
 

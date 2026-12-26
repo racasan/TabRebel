@@ -86,7 +86,31 @@ function measureLevel(samples: Float32Array, seconds: number, midi: number): num
   return Math.hypot(real, imaginary) / frames;
 }
 
-describe('Clean Electric pitch through the real synthesizer', () => {
+function measurePeak(samples: Float32Array, seconds: number, length: number): number {
+  const start = Math.round(seconds * SAMPLE_RATE);
+  return Math.max(...samples.subarray(start, start + Math.round(length * SAMPLE_RATE)).map(Math.abs));
+}
+
+/** Strength of everything from 3 to 12 kHz in the first 25 ms of a note. */
+function measureClick(samples: Float32Array, seconds: number): number {
+  const start = Math.round(seconds * SAMPLE_RATE);
+  const frames = Math.round(SAMPLE_RATE * 0.025);
+  let power = 0;
+  for (let hertz = 3000; hertz < 12_000; hertz += 40) {
+    let real = 0;
+    let imaginary = 0;
+    for (let index = 0; index < frames; index += 1) {
+      const angle = (2 * Math.PI * hertz * index) / SAMPLE_RATE;
+      const windowed = samples[start + index] * (0.5 - 0.5 * Math.cos((2 * Math.PI * index) / frames));
+      real += windowed * Math.cos(angle);
+      imaginary += windowed * Math.sin(angle);
+    }
+    power += real ** 2 + imaginary ** 2;
+  }
+  return Math.sqrt(power);
+}
+
+describe('Clean Electric through the real synthesizer', () => {
   let synth: alphaTab.synth.AlphaSynth;
   let rendered: number[] = [];
   const sampleRequest = createEmitter();
@@ -150,6 +174,35 @@ describe('Clean Electric pitch through the real synthesizer', () => {
     const samples = play([harmonic], 0.6);
     expect(measureLevel(samples, 0.2, openMidi + 24)).toBeGreaterThan(0.001);
     expect(Math.abs(measureMidi(samples, 0.25, openMidi + 20, openMidi + 28) - (openMidi + 24))).toBeLessThan(0.2);
+  });
+
+  // One fret from each recording.
+  const recordings = [
+    { string: 6, fret: 0 }, { string: 6, fret: 3 }, { string: 6, fret: 7 }, { string: 5, fret: 7 }, { string: 4, fret: 5 },
+    { string: 3, fret: 4 }, { string: 1, fret: 0 }, { string: 1, fret: 3 }, { string: 1, fret: 7 }, { string: 1, fret: 10 },
+    { string: 1, fret: 15 }, { string: 1, fret: 20 },
+  ] as const;
+
+  it.each(recordings)('starts string $string fret $fret on time, picked or not', (position) => {
+    const start = (position.string - 1) * 0.003;
+    [note(position), note({ ...position, techniques: [{ type: 'hammer-on', symbol: 'h' }] })].forEach((played) => {
+      const samples = play([played], 0.3);
+      expect(measurePeak(samples, start, 0.02)).toBeGreaterThan(measurePeak(samples, start, 0.1) * 0.25);
+    });
+  });
+
+  it.each(recordings)('plays unpicked notes on string $string fret $fret at the same pitch, without the click of the pick', (position) => {
+    const midi = [64, 59, 55, 50, 45, 40][position.string - 1] + position.fret;
+    const start = (position.string - 1) * 0.003;
+    const picked = play([note(position)], 0.6);
+    const pickedMidi = measureMidi(picked, 0.3, midi - 4, midi + 4);
+    (['hammer-on', 'pull-off'] as const).forEach((type) => {
+      const unpicked = play([note({ ...position, techniques: [{ type, symbol: type[0] }] })], 0.6);
+      expect(Math.abs(measureMidi(unpicked, 0.3, midi - 4, midi + 4) - pickedMidi)).toBeLessThan(0.1);
+      expect(measureClick(unpicked, start)).toBeLessThan(measureClick(picked, start) * 0.7);
+      expect(measurePeak(unpicked, start, 0.2)).toBeGreaterThan(measurePeak(picked, start, 0.2) * 0.4);
+      expect(measurePeak(unpicked, start, 0.2)).toBeLessThan(measurePeak(picked, start, 0.2));
+    });
   });
 
   it('moves the pitch up and down for vibrato', () => {

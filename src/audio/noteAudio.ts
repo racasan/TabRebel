@@ -206,6 +206,16 @@ function isPalmMuted(note: Pick<TabNoteEvent, 'techniques'>): boolean {
   return Boolean(note.techniques?.some((technique) => technique.type === 'palm-mute'));
 }
 
+/** Whether a note sounds without a new pick stroke, as a hammer-on or pull-off does. */
+export function isLegatoNote(note: Pick<TabNoteEvent, 'techniques'>): boolean {
+  return Boolean(note.techniques?.some((technique) => (
+    technique.type === 'hammer-on' ||
+    technique.type === 'pull-off' ||
+    technique.type === 'tapping' ||
+    isBentInto(technique)
+  )));
+}
+
 /** How long a note is heard, which palm muting cuts short. */
 export function getSoundingSeconds(note: Pick<TabNoteEvent, 'durationMs' | 'techniques'>): number {
   const writtenSeconds = getNoteDurationSeconds(note);
@@ -230,12 +240,6 @@ export function buildSyntheticPluckVoiceMessage(
   const techniques = note.techniques ?? [];
   const isGhost = techniques.some((technique) => technique.type === 'ghost-note');
   const isHarmonic = findHarmonic(techniques) !== undefined;
-  const isLegato = techniques.some((technique) =>
-    technique.type === 'hammer-on' ||
-    technique.type === 'pull-off' ||
-    technique.type === 'tapping' ||
-    isBentInto(technique),
-  );
   const isVibrato = techniques.some((technique) => technique.type === 'vibrato');
   const bendTechnique = techniques.find((technique) => technique.type === 'bend' && !isBentInto(technique));
   const slideTechnique = techniques.find((technique) =>
@@ -291,7 +295,7 @@ export function buildSyntheticPluckVoiceMessage(
     frequency,
     gain,
     ...(isHarmonic ? { isHarmonic: true } : {}),
-    ...(isLegato ? { isLegato: true } : {}),
+    ...(isLegatoNote(note) ? { isLegato: true } : {}),
     ...(isPalmMuted(note) ? { isPalmMuted: true } : {}),
     ...(isVibrato ? { isVibrato: true } : {}),
     ...(pitchCurve ? { pitchCurve } : {}),

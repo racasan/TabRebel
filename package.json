@@ -1,7 +1,7 @@
 {
   "name": "tabrebel",
   "productName": "TabRebel",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "description": "A guitar tab practice workbench for Windows and the web.",
   "license": "0BSD",
   "author": "TabRebel",
@@ -11,7 +11,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "soundfont:patch": "node scripts/patch-freepats-envelope.mjs",
+    "soundfont:patch": "node scripts/patch-freepats.mjs",
     "test": "vitest run",
     "desktop:check": "tsc --noEmit -p tsconfig.desktop.json",
     "desktop:dev": "npm run desktop:check && electron-forge start",

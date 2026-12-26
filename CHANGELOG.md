@@ -1,16 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.1.11 - 2026-12-26
 
-For ASCII tabs already in your library that have these marks, import or paste the tab again and press **Save to library**.
+For ASCII tabs already in your library that have `D.S.S.` or `Double Coda` marks, import or paste the tab again and press **Save to library**.
 
 ### Added
 
 - Practice playback follows `D.S.S.` and `Double Coda` jumps in ASCII tabs, such as `D.S.S. al Fine` and `D.C. al Double Coda`. They need a `Double Segno` or a `To Double Coda` and `Double Coda` in the tab. TabRebel also reads `Coda 2`, `2nd Coda`, `Segno Segno`, and the doubled signs `§§` and `⊕⊕`.
+- Clean Electric plays hammer-ons, pull-offs, tapped notes, and notes reached by a grace note bend a little softer and without the sound of the pick. Tabs already in your library do not need to be imported again for this.
 
 ### Fixed
 
 - A line with only `%` signs above an ASCII tab is no longer used as its title.
+- Clean Electric no longer plays some notes on the lower strings up to 40 ms late. The recordings had silence before the pick.
 
 ## 0.1.10 - 2026-12-26
 

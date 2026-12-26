@@ -8,15 +8,29 @@ Original SHA-256:
 7CB7D7BD109E618050D5622469723B192AD4B2587601CE7F7C98220017E984B8
 
 Modified SHA-256:
-AE14315857EC10AFAA598861FEE1ED2D5BD752464767BB56E828441A2E379C60
+3E39D100B1658AB2F6D8E2897072813C3972D5A5133EABEEC58E5A382C9DF95C
 
-The original samples and license are unchanged. TabRebel adjusts only the
-instrument volume envelope to make held notes decay more like guitar strings:
+The original samples and license are unchanged. TabRebel changes only
+the instrument settings.
+
+The volume envelope makes held notes decay more like guitar strings:
 
 - Attack: 2 ms
 - Decay: 4 seconds to -100 dB
 - Sustain: -100 dB
 - Release: 250 ms
+
+Each sample starts just before the pick, without the silence recorded before it.
+
+A second program, number 1, plays the same samples for hammer-ons, pull-offs, and
+other notes that are not picked:
+
+- Start: 120 ms after the pick
+- Low-pass filter: 2.5 kHz
+- Attack: 8 ms
+- Volume: 3 dB lower
+
+`npm run soundfont:patch` makes these changes to the original file.
 
 The original and modified SoundFont remain available under the included
 Creative Commons CC0 public-domain dedication.

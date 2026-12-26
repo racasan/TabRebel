@@ -11,7 +11,7 @@
 Grab the latest pre-built Windows release from the **[GitHub Releases page](https://github.com/racasan/TabRebel/releases/latest)**:
 
 - **`TabRebel-Setup.exe`** — Standard Windows installer.
-- **`TabRebel-v0.1.10-win32-x64-portable.zip`** — Portable build (unzip and run `TabRebel.exe`, no installation needed).
+- **`TabRebel-v0.1.11-win32-x64-portable.zip`** — Portable build (unzip and run `TabRebel.exe`, no installation needed).
 
 > **Updating?** Import your Guitar Pro files again and press **Save to library** to get their repeats, bends, slides, hammer-ons, vibrato, and harmonics. Coming from v0.1.0, export a library backup first and read the [v0.1.1 notes](CHANGELOG.md#011---2026-12-26): v0.1.0 cannot correctly read a library that a newer version has saved.
 
@@ -54,7 +54,7 @@ Grab the latest pre-built Windows release from the **[GitHub Releases page](http
   - Compact **B / G / T** (Both / Guitar Neck / Tab) view switcher in Play Control on desktop.
 - **Technique-Aware Playback, Audio & Metronome**
   - Low-latency polyphonic **Synthetic Pluck** AudioWorklet with expressive synthesis for **bends**, **slides**, **hammer-ons / pull-offs**, **vibrato**, **natural harmonics**, and **ghost notes** written in ASCII tabs, and for bends, slides, hammer-ons, pull-offs, vibrato, and all harmonics from Guitar Pro files.
-  - Optional bundled CC0 **FreePats Clean Electric** guitar SoundFont. It follows bends, slides, vibrato, and harmonics, and plays hammer-ons and pull-offs as picked notes.
+  - Optional bundled CC0 **FreePats Clean Electric** guitar SoundFont. It follows bends, slides, vibrato, and harmonics, and plays hammer-ons, pull-offs, and taps without the sound of the pick.
   - Independent Web Audio metronome with count-in bars and phase-preserving mute/unmute. It follows Guitar Pro time signatures and tempo changes.
   - Tempo adjustment (`-1`, `+1`, `1/2`, `1/4`, reset) with live playback scaling.
 - **Tiny Loops, Named Loops & Speed Ramp**
@@ -136,4 +136,4 @@ npm run desktop:make
 ## License & Third-Party Credits
 
 - **TabRebel** is released under the [0BSD License](LICENSE).
-- The optional bundled Clean Electric guitar SoundFont is derived from the CC0 1.0 Public Domain [FreePats FSBS Electric Guitar Clean #1](https://freepats.zenvoid.org/ElectricGuitar/clean-electric-guitar.html) SoundFont. See `src/assets/soundfonts/freepats-clean/` for full provenance and envelope patch notes.
+- The optional bundled Clean Electric guitar SoundFont is derived from the CC0 1.0 Public Domain [FreePats FSBS Electric Guitar Clean #1](https://freepats.zenvoid.org/ElectricGuitar/clean-electric-guitar.html) SoundFont. See `src/assets/soundfonts/freepats-clean/` for full provenance and patch notes.

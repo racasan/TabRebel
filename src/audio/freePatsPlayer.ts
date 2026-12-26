@@ -8,6 +8,7 @@ import {
   getSoundingSeconds,
   getStringOpenMidi,
   getVoicePitchOffset,
+  isLegatoNote,
 } from './noteAudio';
 import freePatsLicenseUrl from '../assets/soundfonts/freepats-clean/cc0.txt?url&no-inline';
 import freePatsModificationNotesUrl from '../assets/soundfonts/freepats-clean/TABREBEL-NOTES.txt?url&no-inline';
@@ -18,8 +19,10 @@ export type SoundFontLoadStatus = 'idle' | 'loading' | 'ready' | 'error';
 
 export const FREEPATS_BANK = 0;
 export const FREEPATS_PROGRAM = 0;
+/** The same samples from just after the pick, for notes such as hammer-ons. */
+export const FREEPATS_LEGATO_PROGRAM = 1;
 export const FREEPATS_ORIGINAL_SOUND_FONT_SHA256 = '7CB7D7BD109E618050D5622469723B192AD4B2587601CE7F7C98220017E984B8';
-export const FREEPATS_SOUND_FONT_SHA256 = 'AE14315857EC10AFAA598861FEE1ED2D5BD752464767BB56E828441A2E379C60';
+export const FREEPATS_SOUND_FONT_SHA256 = '3E39D100B1658AB2F6D8E2897072813C3972D5A5133EABEEC58E5A382C9DF95C';
 export const FREEPATS_PROVENANCE = {
   licenseUrl: freePatsLicenseUrl,
   modificationNotesUrl: freePatsModificationNotesUrl,
@@ -57,6 +60,7 @@ export interface SoundFontStepNote {
   durationTicks: number;
   key: number;
   pitch: SoundFontPitchPoint[];
+  program: number;
   startTicks: number;
   velocity: number;
 }
@@ -64,11 +68,10 @@ export interface SoundFontStepNote {
 export interface SoundFontStep {
   bank: number;
   notes: SoundFontStepNote[];
-  program: number;
   totalTicks: number;
 }
 
-const SILENT_STEP: SoundFontStep = { bank: FREEPATS_BANK, notes: [], program: FREEPATS_PROGRAM, totalTicks: 1 };
+const SILENT_STEP: SoundFontStep = { bank: FREEPATS_BANK, notes: [], totalTicks: 1 };
 
 type AlphaTabModule = typeof import('@coderline/alphatab');
 
@@ -143,6 +146,7 @@ export function createSoundFontStep(
       key,
       pitch: getNotePitchPoints(note, durationTicks)
         .map(({ semitones, ticks }) => ({ semitones: semitones + soundingKey - key, ticks })),
+      program: isLegatoNote(note) ? FREEPATS_LEGATO_PROGRAM : FREEPATS_PROGRAM,
       startTicks,
       velocity: getNoteVelocity(note),
     };
@@ -151,7 +155,6 @@ export function createSoundFontStep(
   return {
     bank: FREEPATS_BANK,
     notes,
-    program: FREEPATS_PROGRAM,
     totalTicks,
   };
 }
@@ -172,10 +175,10 @@ export function createSoundFontMidiFile(
   const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midiFile);
   handler.addTempo(0, MIDI_TEMPO);
   const { ControllerType } = alphaTab.midi;
-  new Set(step.notes.map((note) => note.channel)).forEach((channel) => {
+  new Map(step.notes.map((note) => [note.channel, note.program])).forEach((program, channel) => {
     handler.addControlChange(0, 0, channel, ControllerType.BankSelectCoarse, step.bank);
     handler.addControlChange(0, 0, channel, ControllerType.BankSelectFine, 0);
-    handler.addProgramChange(0, 0, channel, step.program);
+    handler.addProgramChange(0, 0, channel, program);
     // Registered parameter 0 is the pitch wheel range.
     handler.addControlChange(0, 0, channel, ControllerType.RegisteredParameterFine, 0);
     handler.addControlChange(0, 0, channel, ControllerType.RegisteredParameterCourse, 0);
@@ -202,22 +205,23 @@ export function createSoundFontMidiFile(
 
 /**
  * alphaTab gives its silent metronome the channel after the last one used here, so this file
- * uses the last string's channel to keep every string audible.
+ * uses the last string's channel to keep every string audible. alphaTab only loads the samples of
+ * programs in this file, so it has a note for each.
  */
 export function createSoundFontBootstrapMidi(
   alphaTab: AlphaTabModule,
 ): import('@coderline/alphatab').midi.MidiFile {
   return createSoundFontMidiFile(alphaTab, {
     bank: FREEPATS_BANK,
-    notes: [{
-      channel: STRING_COUNT - 1,
+    notes: [FREEPATS_LEGATO_PROGRAM, FREEPATS_PROGRAM].map((program, index) => ({
+      channel: STRING_COUNT - 2 + index,
       durationTicks: BOOTSTRAP_NOTE_TICKS,
       key: BOOTSTRAP_MIDI_KEY,
       pitch: [],
+      program,
       startTicks: 0,
       velocity: 1,
-    }],
-    program: FREEPATS_PROGRAM,
+    })),
     totalTicks: BOOTSTRAP_NOTE_TICKS,
   });
 }
