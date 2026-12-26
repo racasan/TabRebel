@@ -1,8 +1,6 @@
 # Changelog
 
-## Unreleased
-
-These fixes are in the source code but not in the v0.1.0 download.
+## 0.1.1 - 2026-12-26
 
 ### Before you update
 
@@ -41,6 +39,11 @@ These fixes are in the source code but not in the v0.1.0 download.
 
 - Long tabs display and change loops much faster.
 - Saved tabs take about half the storage space.
+
+### Known gaps
+
+- Repeats are not followed. A repeated section plays once, in both Guitar Pro and ASCII tabs.
+- Guitar Pro bends, slides, hammer-ons, vibrato, and other playing techniques are not imported. Those notes play as plain notes.
 
 ## 0.1.0 - 2026-12-26
 

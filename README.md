@@ -11,9 +11,9 @@
 Grab the latest pre-built Windows release from the **[GitHub Releases page](https://github.com/racasan/TabRebel/releases/latest)**:
 
 - **`TabRebel-Setup.exe`** — Standard Windows installer.
-- **`TabRebel-v0.1.0-win32-x64-portable.zip`** — Portable build (unzip and run `TabRebel.exe`, no installation needed).
+- **`TabRebel-v0.1.1-win32-x64-portable.zip`** — Portable build (unzip and run `TabRebel.exe`, no installation needed).
 
-> **Newer fixes are not in this download yet.** The current release, v0.1.0, was built before the fixes listed under *Unreleased* in the [changelog](CHANGELOG.md). Until the next release, [build from source](#build-windows-desktop-executables) to get them.
+> **Updating from v0.1.0?** Export a library backup first, and read the [v0.1.1 notes](CHANGELOG.md#011---2026-12-26). v0.1.0 cannot correctly read a library that v0.1.1 has saved.
 
 > **Windows SmartScreen note:** Pre-built Windows releases of TabRebel are currently unsigned. On first launch, Windows Defender SmartScreen may display *"Windows protected your PC"*. Click **More info → Run anyway** to start the app, or build directly from source below.
 
@@ -36,6 +36,7 @@ Grab the latest pre-built Windows release from the **[GitHub Releases page](http
   - Supports six-string ASCII tabs (`.txt`, `.tab`, `.text`) including alternate and open tunings.
   - Supports Guitar Pro files (`.gp3`, `.gp4`, `.gp5`, `.gpx`, `.gp`) with multi-track selection when a file contains multiple compatible six-string guitar parts.
   - Reads Guitar Pro rests, ties, muted notes, tempo and time-signature changes, and capo. Guitar Pro bends, slides, and other playing techniques are not imported yet.
+  - Repeats are not followed yet: a repeated section plays once, in both Guitar Pro and ASCII tabs.
   - Supports Windows **"Open With"** and opening tab files directly from Explorer or the command line.
   - Rejects invalid files safely without replacing your currently loaded tab.
 - **Tab Display, Orientation & Export**
