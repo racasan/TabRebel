@@ -5,6 +5,14 @@ export const SYNTHETIC_PLUCK_ENVELOPE_POLICY = {
   sustainLevel: 0,
 } as const;
 
+/** How a note without a pitch curve moves: slides at an even rate, bends slowing as they arrive. */
+export const NOTE_GLIDE_POLICY = {
+  bendSeconds: 0.18,
+  maxBendShare: 0.6,
+  maxSlideShare: 0.45,
+  slideSeconds: 0.11,
+} as const;
+
 // A guitar can sound six strings at once. Three complete overlapping chords
 // retain a natural tail while bounding the per-sample work on slower devices.
 export const MAX_SYNTHETIC_PLUCK_VOICES = 18;

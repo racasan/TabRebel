@@ -1,0 +1,172 @@
+// @vitest-environment node
+import { readFileSync } from 'node:fs';
+import * as alphaTab from '@coderline/alphatab';
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { TabNoteEvent, TabPitchPoint } from '../types/tab';
+import { createSoundFontBootstrapMidi, createSoundFontMidiFile, createSoundFontStep } from './freePatsPlayer';
+
+const SAMPLE_RATE = 44_100;
+const SOUND_FONT = new URL(
+  '../assets/soundfonts/freepats-clean/EGuitarFSBS-bridge-clean-small-tabrebel.sf2',
+  import.meta.url,
+);
+
+function createEmitter<T = void>() {
+  const listeners: Array<(value: T) => void> = [];
+  return {
+    off: () => undefined,
+    on: (listener: (value: T) => void) => {
+      listeners.push(listener);
+      return () => undefined;
+    },
+    trigger: (value: T) => listeners.forEach((listener) => listener(value)),
+  };
+}
+
+let nextNoteId = 0;
+
+function note(overrides: Partial<TabNoteEvent>): TabNoteEvent {
+  nextNoteId += 1;
+  return {
+    id: `note-${nextNoteId}`,
+    trackId: 'track',
+    string: 2,
+    fret: 7,
+    startMs: 0,
+    durationMs: 1000,
+    sourceLine: 0,
+    sourceColumn: 0,
+    ...overrides,
+  };
+}
+
+function toHertz(midi: number): number {
+  return 440 * 2 ** ((midi - 69) / 12);
+}
+
+/** MIDI pitch of the strongest match inside the given range, found by autocorrelation. */
+function measureMidi(samples: Float32Array, seconds: number, lowMidi: number, highMidi: number): number {
+  const start = Math.round(seconds * SAMPLE_RATE);
+  const frames = Math.round(SAMPLE_RATE * 0.03);
+  const minLag = Math.floor(SAMPLE_RATE / toHertz(highMidi));
+  const maxLag = Math.ceil(SAMPLE_RATE / toHertz(lowMidi));
+  const scores: number[] = [];
+  let bestLag = minLag + 1;
+  for (let lag = minLag; lag <= maxLag; lag += 1) {
+    let product = 0;
+    let energy = 0;
+    let laggedEnergy = 0;
+    for (let index = start; index < start + frames; index += 1) {
+      product += samples[index] * samples[index + lag];
+      energy += samples[index] ** 2;
+      laggedEnergy += samples[index + lag] ** 2;
+    }
+    scores[lag] = product / Math.sqrt(energy * laggedEnergy + 1e-12);
+    if (lag > minLag && lag < maxLag && scores[lag] > scores[bestLag]) bestLag = lag;
+  }
+  const before = scores[bestLag - 1];
+  const after = scores[bestLag + 1];
+  const shift = (before - after) / (2 * (before - 2 * scores[bestLag] + after));
+  return 69 + 12 * Math.log2(SAMPLE_RATE / (bestLag + shift) / 440);
+}
+
+/** Strength of one pitch in a 0.2 second window. */
+function measureLevel(samples: Float32Array, seconds: number, midi: number): number {
+  const start = Math.round(seconds * SAMPLE_RATE);
+  const frames = Math.round(SAMPLE_RATE * 0.2);
+  let real = 0;
+  let imaginary = 0;
+  for (let index = 0; index < frames; index += 1) {
+    const angle = (2 * Math.PI * toHertz(midi) * index) / SAMPLE_RATE;
+    const windowed = samples[start + index] * (0.5 - 0.5 * Math.cos((2 * Math.PI * index) / frames));
+    real += windowed * Math.cos(angle);
+    imaginary += windowed * Math.sin(angle);
+  }
+  return Math.hypot(real, imaginary) / frames;
+}
+
+describe('Clean Electric pitch through the real synthesizer', () => {
+  let synth: alphaTab.synth.AlphaSynth;
+  let rendered: number[] = [];
+  const sampleRequest = createEmitter();
+  const samplesPlayed = createEmitter<number>();
+
+  /** Plays a step like the app does and returns one channel of its sound. */
+  function play(notes: TabNoteEvent[], seconds: number): Float32Array {
+    rendered = [];
+    synth.playOneTimeMidiFile(createSoundFontMidiFile(alphaTab, createSoundFontStep(notes)));
+    const frames = Math.ceil(seconds * SAMPLE_RATE);
+    for (let requests = 0; rendered.length < frames && requests < 1000; requests += 1) sampleRequest.trigger();
+    return Float32Array.from(rendered);
+  }
+
+  beforeAll(() => {
+    const output = {
+      activate: () => undefined,
+      addSamples: (samples: Float32Array) => {
+        for (let index = 0; index < samples.length; index += 2) rendered.push(samples[index]);
+        samplesPlayed.trigger(samples.length / 2);
+      },
+      destroy: () => undefined,
+      enumerateOutputDevices: async () => [],
+      getOutputDevice: async () => null,
+      open: () => undefined,
+      pause: () => undefined,
+      play: () => undefined,
+      ready: createEmitter(),
+      resetSamples: () => undefined,
+      sampleRate: SAMPLE_RATE,
+      sampleRequest,
+      samplesPlayed,
+      setOutputDevice: async () => undefined,
+    };
+    synth = new alphaTab.synth.AlphaSynth(output as unknown as alphaTab.synth.ISynthOutput, 500);
+    output.ready.trigger();
+    synth.loadSoundFont(new Uint8Array(readFileSync(SOUND_FONT)), false);
+    synth.loadMidiFile(createSoundFontBootstrapMidi(alphaTab));
+    expect(synth.isReadyForPlayback).toBe(true);
+  });
+
+  it.each([1, 2, 3, 4, 5, 6] as const)('plays plain notes on string %i in tune', (string) => {
+    const openMidi = [64, 59, 55, 50, 45, 40][string - 1];
+    const samples = play([note({ string, fret: 7 })], 0.6);
+    expect(Math.abs(measureMidi(samples, 0.3, openMidi + 3, openMidi + 11) - (openMidi + 7))).toBeLessThan(0.15);
+  });
+
+  it('follows a bend and release', () => {
+    const pitchCurve: TabPitchPoint[] = [[0, 0], [0.25, 2], [0.5, 2], [0.75, 0], [1, 0]];
+    const samples = play([note({ pitchCurve })], 1);
+    const heard = [0.03, 0.35, 0.85].map((seconds) => measureMidi(samples, seconds, 63, 71));
+    expect(heard[0]).toBeLessThan(67);
+    expect(Math.abs(heard[1] - 68)).toBeLessThan(0.15);
+    expect(Math.abs(heard[2] - 66)).toBeLessThan(0.15);
+  });
+
+  it('starts a slide at the fret it comes from', () => {
+    const slide = note({ fret: 12, techniques: [{ type: 'slide-up', symbol: '/', fromFret: 5 }] });
+    const samples = play([slide], 0.6);
+    expect(measureMidi(samples, 0.01, 62, 74)).toBeLessThan(68);
+    expect(Math.abs(measureMidi(samples, 0.3, 62, 74) - 71)).toBeLessThan(0.15);
+  });
+
+  it('bends a written bend up to its target fret', () => {
+    const samples = play([note({ techniques: [{ type: 'bend', symbol: 'b', targetFret: 9 }] })], 0.6);
+    expect(Math.abs(measureMidi(samples, 0.35, 63, 71) - 68)).toBeLessThan(0.15);
+  });
+
+  it('plays a plain note in tune after the same note was cut off during a bend', () => {
+    play([note({ pitchCurve: [[0, 2], [1, 2]] })], 0.3);
+    const samples = play([note({})], 0.6);
+    expect(Math.abs(measureMidi(samples, 0.3, 63, 71) - 66)).toBeLessThan(0.15);
+  });
+
+  it('keeps a bend on its own string when another string plays the same pitch', () => {
+    const plain = note({ string: 1, fret: 2 });
+    const bent = note({ string: 2, fret: 7, pitchCurve: [[0, 3], [1, 3]] });
+    const plainLevel = measureLevel(play([plain], 0.6), 0.3, 66);
+    const bentLevel = measureLevel(play([bent], 0.6), 0.3, 69);
+    const together = play([plain, bent], 0.6);
+    expect(measureLevel(together, 0.3, 66)).toBeGreaterThan(plainLevel * 0.7);
+    expect(measureLevel(together, 0.3, 69)).toBeGreaterThan(bentLevel * 0.7);
+  });
+});

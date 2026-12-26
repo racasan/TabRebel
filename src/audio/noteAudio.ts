@@ -5,6 +5,7 @@ import type { SyntheticPluckVoiceMessage } from './syntheticPluck.worklet';
 import {
   getSyntheticPluckAudibleFrameCount,
   getSyntheticPluckTuning,
+  NOTE_GLIDE_POLICY,
   SYNTHETIC_PLUCK_ENVELOPE_POLICY,
 } from './syntheticPluckVoicePolicy';
 
@@ -257,6 +258,36 @@ export function buildSyntheticPluckVoiceMessage(
     startOffsetSeconds: getNoteStartOffsetSeconds(note),
     ...(targetFrequency !== undefined ? { targetFrequency } : {}),
   };
+}
+
+/**
+ * Semitones a voice sounds above or below its written pitch at a moment after its attack.
+ * Follows the same bends and slides as the synthetic pluck worklet. Vibrato is left out.
+ */
+export function getVoicePitchOffset(voice: SyntheticPluckVoiceMessage, seconds: number): number {
+  const { durationSeconds, frequency, pitchCurve, startFrequency, targetFrequency } = voice;
+
+  let ratio = 1;
+  if (startFrequency !== undefined) {
+    const slideSeconds = Math.min(NOTE_GLIDE_POLICY.slideSeconds, durationSeconds * NOTE_GLIDE_POLICY.maxSlideShare);
+    const progress = Math.min(1, seconds / slideSeconds);
+    ratio = (startFrequency + (frequency - startFrequency) * progress) / frequency;
+  } else if (targetFrequency !== undefined) {
+    const bendSeconds = Math.min(NOTE_GLIDE_POLICY.bendSeconds, durationSeconds * NOTE_GLIDE_POLICY.maxBendShare);
+    const progress = Math.min(1, seconds / bendSeconds);
+    ratio = 1 + (targetFrequency / frequency - 1) * progress * (2 - progress);
+  }
+
+  if (pitchCurve?.length) {
+    const nextIndex = pitchCurve.findIndex((point) => point.seconds > seconds);
+    const from = pitchCurve[nextIndex < 0 ? pitchCurve.length - 1 : Math.max(0, nextIndex - 1)];
+    const to = nextIndex > 0 ? pitchCurve[nextIndex] : from;
+    ratio *= to === from
+      ? from.ratio
+      : from.ratio + ((to.ratio - from.ratio) * (seconds - from.seconds)) / (to.seconds - from.seconds);
+  }
+
+  return 12 * Math.log2(ratio);
 }
 
 export interface GuitarAudioEngine {

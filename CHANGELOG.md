@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.3 - 2026-12-26
+
+### Added
+
+- The Clean Electric sound plays bends and slides, from both ASCII tabs and Guitar Pro files, with the same timing as Synthetic Pluck. Songs saved with v0.1.2 do not need to be imported again.
+
+### Known gaps
+
+- Clean Electric does not play vibrato, and it plays hammer-ons and pull-offs as picked notes.
+- The Guitar Pro and ASCII gaps listed under 0.1.2 still apply.
+
 ## 0.1.2 - 2026-12-26
 
 For Guitar Pro songs already in your library, import the file again and press **Save to library** to get the additions below.

@@ -41,10 +41,23 @@ describe('FreePats SoundFont playback', () => {
     expect(step.bank).toBe(FREEPATS_BANK);
     expect(step.program).toBe(FREEPATS_PROGRAM);
     expect(step.notes).toEqual([
-      { durationTicks: 1920, key: 40, startTicks: 29, velocity: 108 },
-      { durationTicks: 960, key: 48, startTicks: 23, velocity: 107 },
+      { channel: 5, durationTicks: 1920, key: 40, pitch: [{ semitones: 0, ticks: 0 }], startTicks: 29, velocity: 108 },
+      { channel: 4, durationTicks: 960, key: 48, pitch: [{ semitones: 0, ticks: 0 }], startTicks: 23, velocity: 107 },
     ]);
     expect(step.totalTicks).toBe(1949);
+  });
+
+  it('steps through a bend finely and stays put while the pitch holds', () => {
+    const [bent] = createSoundFontStep([
+      note({ durationMs: 1000, pitchCurve: [[0, 0], [0.25, 2], [1, 2]] }),
+    ]).notes;
+    const semitones = bent.pitch.map((point) => point.semitones);
+    const jumps = semitones.slice(1).map((value, index) => value - semitones[index]);
+
+    expect(bent.pitch[0]).toEqual({ semitones: 0, ticks: 0 });
+    expect(Math.max(...jumps)).toBeLessThan(0.05);
+    expect(semitones[semitones.length - 1]).toBeCloseTo(2, 1);
+    expect(bent.pitch[bent.pitch.length - 1].ticks).toBeLessThanOrEqual(483);
   });
 
   it('omits muted notes and keeps playable notes', () => {

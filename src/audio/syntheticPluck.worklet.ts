@@ -3,6 +3,7 @@ import {
   getSyntheticPluckDelayCapacity,
   getSyntheticPluckTuning,
   MAX_SYNTHETIC_PLUCK_VOICES,
+  NOTE_GLIDE_POLICY,
   selectSyntheticPluckVoiceSlot,
   SYNTHETIC_PLUCK_ENVELOPE_POLICY,
 } from './syntheticPluckVoicePolicy';
@@ -87,8 +88,6 @@ const SILENCE_DECIBELS = -100;
 const PLUCK_DECAY = 0.992;
 const HARMONIC_DECAY = 0.996;
 const OUTPUT_GAIN = 0.8;
-const SLIDE_SECONDS = 0.11;
-const BEND_SECONDS = 0.18;
 const VIBRATO_DELAY_SECONDS = 0.08;
 const VIBRATO_RATE_HZ = 5.5;
 const VIBRATO_DEPTH_RATIO = 2 ** (0.25 / 12) - 1;
@@ -153,8 +152,8 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
     this.decayStepFactor = decibelsToGain(SILENCE_DECIBELS / decayFrames);
     this.releaseFrames = Math.max(1, Math.round(RELEASE_SECONDS * sampleRate));
     this.releaseStepFactor = decibelsToGain(SILENCE_DECIBELS / this.releaseFrames);
-    this.slideFramesDefault = Math.max(1, Math.round(SLIDE_SECONDS * sampleRate));
-    this.bendFramesDefault = Math.max(1, Math.round(BEND_SECONDS * sampleRate));
+    this.slideFramesDefault = Math.max(1, Math.round(NOTE_GLIDE_POLICY.slideSeconds * sampleRate));
+    this.bendFramesDefault = Math.max(1, Math.round(NOTE_GLIDE_POLICY.bendSeconds * sampleRate));
     this.vibratoStartFrameDefault = Math.max(1, Math.round(VIBRATO_DELAY_SECONDS * sampleRate));
 
     const delayCapacity = getSyntheticPluckDelayCapacity(sampleRate);
@@ -267,8 +266,14 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
           this.decayEndFrames,
         );
         voice.releaseGain = voice.releaseStartGain;
-        voice.slideFrames = Math.min(this.slideFramesDefault, Math.max(1, Math.round(durationFrames * 0.45)));
-        voice.bendFrames = Math.min(this.bendFramesDefault, Math.max(1, Math.round(durationFrames * 0.6)));
+        voice.slideFrames = Math.min(
+          this.slideFramesDefault,
+          Math.max(1, Math.round(durationFrames * NOTE_GLIDE_POLICY.maxSlideShare)),
+        );
+        voice.bendFrames = Math.min(
+          this.bendFramesDefault,
+          Math.max(1, Math.round(durationFrames * NOTE_GLIDE_POLICY.maxBendShare)),
+        );
         voice.vibratoStartFrame = this.vibratoStartFrameDefault;
         voice.startFrame = startFrame + Math.round(incomingVoice.startOffsetSeconds * sampleRate);
         voice.voiceFrame = 0;

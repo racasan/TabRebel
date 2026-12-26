@@ -1,10 +1,12 @@
 import type { TabNoteEvent } from '../types/tab';
 import {
+  buildSyntheticPluckVoiceMessage,
   getNaturalHarmonicShift,
   getNoteDurationSeconds,
   getNoteStartOffsetSeconds,
   getPlayableAudioNotes,
   getStringOpenMidi,
+  getVoicePitchOffset,
 } from './noteAudio';
 import freePatsLicenseUrl from '../assets/soundfonts/freepats-clean/cc0.txt?url&no-inline';
 import freePatsModificationNotesUrl from '../assets/soundfonts/freepats-clean/TABREBEL-NOTES.txt?url&no-inline';
@@ -25,7 +27,7 @@ export const FREEPATS_PROVENANCE = {
   soundFontUrl: freePatsSoundFontUrl,
 } as const;
 
-const MIDI_CHANNEL = 0;
+const STRING_COUNT = 6;
 const MIDI_DIVISION = 960;
 const MIDI_TEMPO = 120;
 const MIDI_TICKS_PER_SECOND = (MIDI_DIVISION * MIDI_TEMPO) / 60;
@@ -33,11 +35,24 @@ const MIN_NOTE_VELOCITY = 92;
 const NOTE_VELOCITY_VARIATIONS = 17;
 const BOOTSTRAP_MIDI_KEY = 48;
 const BOOTSTRAP_NOTE_TICKS = 480;
+const PITCH_WHEEL_STEPS = 16_383;
+const PITCH_WHEEL_RANGE_SEMITONES = 48;
+const PITCH_STEP_TICKS = 3;
+const MIN_PITCH_STEP_SEMITONES = 0.02;
 const SOUND_FONT_LOAD_TIMEOUT_MS = 15_000;
 
+export interface SoundFontPitchPoint {
+  semitones: number;
+  /** Ticks after the start of the note. */
+  ticks: number;
+}
+
 export interface SoundFontStepNote {
+  /** One channel per string, so a bend cannot move a note with the same key on another string. */
+  channel: number;
   durationTicks: number;
   key: number;
+  pitch: SoundFontPitchPoint[];
   startTicks: number;
   velocity: number;
 }
@@ -86,6 +101,21 @@ export function getNoteVelocity(
   return baseVelocity;
 }
 
+/** Steps that follow a note's bend or slide. A plain note has one step, at its written pitch. */
+export function getNotePitchPoints(note: TabNoteEvent, durationTicks: number): SoundFontPitchPoint[] {
+  const voice = buildSyntheticPluckVoiceMessage(note, 0);
+  const points = [{ semitones: getVoicePitchOffset(voice, 0), ticks: 0 }];
+  if (!voice.pitchCurve && !voice.startFrequency && !voice.targetFrequency) return points;
+
+  for (let ticks = PITCH_STEP_TICKS; ticks < durationTicks; ticks += PITCH_STEP_TICKS) {
+    const semitones = getVoicePitchOffset(voice, ticks / MIDI_TICKS_PER_SECOND);
+    if (Math.abs(semitones - points[points.length - 1].semitones) >= MIN_PITCH_STEP_SEMITONES) {
+      points.push({ semitones, ticks });
+    }
+  }
+  return points;
+}
+
 export function createSoundFontStep(
   activeNotes: TabNoteEvent[],
   tuningMidi?: readonly number[],
@@ -96,8 +126,10 @@ export function createSoundFontStep(
     const durationTicks = Math.max(1, Math.round(getNoteDurationSeconds(note) * MIDI_TICKS_PER_SECOND));
 
     return {
+      channel: note.string - 1,
       durationTicks,
       key: getNoteMidiKey(note, tuningMidi, pitchShiftSemitones),
+      pitch: getNotePitchPoints(note, durationTicks),
       startTicks,
       velocity: getNoteVelocity(note),
     };
@@ -112,6 +144,11 @@ export function createSoundFontStep(
   };
 }
 
+function getPitchWheel(semitones: number): number {
+  const position = (semitones / PITCH_WHEEL_RANGE_SEMITONES + 1) / 2;
+  return Math.min(1, Math.max(0, position)) * PITCH_WHEEL_STEPS;
+}
+
 export function createSoundFontMidiFile(
   alphaTab: AlphaTabModule,
   step: SoundFontStep,
@@ -122,43 +159,49 @@ export function createSoundFontMidiFile(
 
   const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midiFile);
   handler.addTempo(0, MIDI_TEMPO);
-  handler.addControlChange(
-    0,
-    0,
-    MIDI_CHANNEL,
-    alphaTab.midi.ControllerType.BankSelectCoarse,
-    step.bank,
-  );
-  handler.addControlChange(
-    0,
-    0,
-    MIDI_CHANNEL,
-    alphaTab.midi.ControllerType.BankSelectFine,
-    0,
-  );
-  handler.addProgramChange(0, 0, MIDI_CHANNEL, step.program);
+  const { ControllerType } = alphaTab.midi;
+  new Set(step.notes.map((note) => note.channel)).forEach((channel) => {
+    handler.addControlChange(0, 0, channel, ControllerType.BankSelectCoarse, step.bank);
+    handler.addControlChange(0, 0, channel, ControllerType.BankSelectFine, 0);
+    handler.addProgramChange(0, 0, channel, step.program);
+    // Registered parameter 0 is the pitch wheel range.
+    handler.addControlChange(0, 0, channel, ControllerType.RegisteredParameterFine, 0);
+    handler.addControlChange(0, 0, channel, ControllerType.RegisteredParameterCourse, 0);
+    handler.addControlChange(0, 0, channel, ControllerType.DataEntryFine, 0);
+    handler.addControlChange(0, 0, channel, ControllerType.DataEntryCoarse, PITCH_WHEEL_RANGE_SEMITONES);
+  });
   step.notes.forEach((note) => {
+    // Set the pitch before the attack, also for plain notes: a note that was cut off keeps its bend.
+    note.pitch.forEach(({ semitones, ticks }) => {
+      handler.addNoteBend(0, note.startTicks + ticks, note.channel, note.key, getPitchWheel(semitones));
+    });
     handler.addNote(
       0,
       note.startTicks,
       note.durationTicks,
       note.key,
       note.velocity,
-      MIDI_CHANNEL,
+      note.channel,
     );
   });
   handler.finishTrack(0, step.totalTicks);
   return midiFile;
 }
 
+/**
+ * alphaTab gives its silent metronome the channel after the last one used here, so this file
+ * uses the last string's channel to keep every string audible.
+ */
 export function createSoundFontBootstrapMidi(
   alphaTab: AlphaTabModule,
 ): import('@coderline/alphatab').midi.MidiFile {
   return createSoundFontMidiFile(alphaTab, {
     bank: FREEPATS_BANK,
     notes: [{
+      channel: STRING_COUNT - 1,
       durationTicks: BOOTSTRAP_NOTE_TICKS,
       key: BOOTSTRAP_MIDI_KEY,
+      pitch: [],
       startTicks: 0,
       velocity: 1,
     }],

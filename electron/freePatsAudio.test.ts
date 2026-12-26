@@ -116,8 +116,10 @@ describe('FreePats alphaSynth integration', () => {
     synth.playOneTimeMidiFile(createSoundFontMidiFile(alphaTab, {
       bank: FREEPATS_BANK,
       notes: [{
+        channel: 4,
         durationTicks: 480,
         key: 48,
+        pitch: [{ semitones: 0, ticks: 0 }],
         startTicks: 29,
         velocity: 100,
       }],

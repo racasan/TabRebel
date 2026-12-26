@@ -11,7 +11,7 @@
 Grab the latest pre-built Windows release from the **[GitHub Releases page](https://github.com/racasan/TabRebel/releases/latest)**:
 
 - **`TabRebel-Setup.exe`** — Standard Windows installer.
-- **`TabRebel-v0.1.2-win32-x64-portable.zip`** — Portable build (unzip and run `TabRebel.exe`, no installation needed).
+- **`TabRebel-v0.1.3-win32-x64-portable.zip`** — Portable build (unzip and run `TabRebel.exe`, no installation needed).
 
 > **Updating?** Import your Guitar Pro files again and press **Save to library** to get their repeats, bends, slides, and hammer-ons. Coming from v0.1.0, export a library backup first and read the [v0.1.1 notes](CHANGELOG.md#011---2026-12-26): v0.1.0 cannot correctly read a library that a newer version has saved.
 
@@ -54,7 +54,7 @@ Grab the latest pre-built Windows release from the **[GitHub Releases page](http
   - Compact **B / G / T** (Both / Guitar Neck / Tab) view switcher in Play Control on desktop.
 - **Technique-Aware Playback, Audio & Metronome**
   - Low-latency polyphonic **Synthetic Pluck** AudioWorklet with expressive synthesis for **bends**, **slides**, **hammer-ons / pull-offs**, **vibrato**, **natural harmonics**, and **ghost notes** written in ASCII tabs, and for bends, slides, hammer-ons, and pull-offs from Guitar Pro files.
-  - Optional bundled CC0 **FreePats Clean Electric** guitar SoundFont. It plays every note at its written fret, without bends or slides.
+  - Optional bundled CC0 **FreePats Clean Electric** guitar SoundFont. It follows bends and slides, plays hammer-ons and pull-offs as picked notes, and has no vibrato.
   - Independent Web Audio metronome with count-in bars and phase-preserving mute/unmute. It follows Guitar Pro time signatures and tempo changes.
   - Tempo adjustment (`-1`, `+1`, `1/2`, `1/4`, reset) with live playback scaling.
 - **Tiny Loops, Named Loops & Speed Ramp**
