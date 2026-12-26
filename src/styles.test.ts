@@ -17,6 +17,8 @@ describe('tab display layout styles', () => {
 
   it('keeps the file-notes dialog above sticky tab labels', () => {
     expect(cssRule('.sticky-string-label')).toContain('z-index: 20');
+    // A wider cover would hide a note or repeat sign in the first column.
+    expect(cssRule('.sticky-string-label::before')).toContain('inset: 0 0 0 -96px');
     expect(cssRule('.dialog-backdrop')).toContain('z-index: 100');
   });
 

@@ -1,4 +1,5 @@
 import type { TabNoteEvent } from '../types/tab';
+import { findMarkLines } from './markLines';
 
 /** First and last column a mark covers. */
 type ColumnSpan = [first: number, last: number];
@@ -13,7 +14,7 @@ function readPalmMuteSpans(line: string): ColumnSpan[] {
   const spans = [...line.matchAll(PALM_MUTE_MARK)]
     .map((match): ColumnSpan => [match.index, match.index + match[0].length - 1]);
   // Prose and legends that mention P.M. have other words in them.
-  const rest = line.replace(PALM_MUTE_MARK, ' ').replace(OTHER_MARKS, ' ');
+  const rest = removePalmMuteMarks(line);
   return WORD.test(rest) || /[=:]/.test(rest) ? [] : spans;
 }
 
@@ -21,27 +22,19 @@ export function isPalmMuteLine(line: string): boolean {
   return readPalmMuteSpans(line).length > 0;
 }
 
-/**
- * Finds the palm mute marks of each tab block. They are in the lines that touch the block: above
- * it, or below it when those lines do not lead straight into the next block.
- */
+export function removePalmMuteMarks(line: string): string {
+  return line.replace(PALM_MUTE_MARK, ' ').replace(OTHER_MARKS, ' ');
+}
+
+/** Finds the palm mute marks of a tab block in the lines that touch it. */
 export function findPalmMuteSpans(
   lines: readonly string[],
   isTabLine: (lineIndex: number) => boolean,
   startLine: number,
   endLine: number,
 ): ColumnSpan[] {
-  const isMarkArea = (index: number) => index >= 0 && index < lines.length
-    && lines[index].trim() !== '' && !isTabLine(index);
-  // The string left out of a seven-string block lies between the marks and the block.
-  let above = isTabLine(startLine - 1) ? startLine - 2 : startLine - 1;
-  let below = isTabLine(endLine + 1) ? endLine + 2 : endLine + 1;
-
-  const spans: ColumnSpan[] = [];
-  for (; isMarkArea(above); above -= 1) spans.push(...readPalmMuteSpans(lines[above]));
-  const spansBelow: ColumnSpan[] = [];
-  for (; isMarkArea(below); below += 1) spansBelow.push(...readPalmMuteSpans(lines[below]));
-  return isTabLine(below) ? spans : [...spans, ...spansBelow];
+  const { above, below } = findMarkLines(lines, isTabLine, startLine, endLine);
+  return [...above, ...below].flatMap(readPalmMuteSpans);
 }
 
 /** Marks the notes under each span. A span that just misses takes the notes right next to it. */

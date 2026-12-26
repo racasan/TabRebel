@@ -18,8 +18,8 @@ export type PlaybackTiming = 'stepped' | 'written';
 /** One step as it is played, when repeats play some steps more than once. */
 export interface PlayedStep {
   stepIndex: number;
-  /** Time until the next played step. */
-  durationMs: number;
+  /** Time until the next played step. Left out when the step plays for its own length. */
+  durationMs?: number;
 }
 
 export interface PlaybackLoopRange {
@@ -114,11 +114,16 @@ export function buildPlayedSteps(steps: PlaybackStep[], playOrder: TabPlayOrder)
     else stepIndexesByMeasure.set(measure, [stepIndex]);
   });
 
+  const { measures, measureStartsMs } = playOrder;
+  if (!measureStartsMs) {
+    return measures.flatMap((measure) => stepIndexesByMeasure.get(measure) ?? []).map((stepIndex) => ({ stepIndex }));
+  }
+
   const played: Array<{ stepIndex: number; startMs: number; barEndMs: number }> = [];
   let barStartMs = 0;
-  playOrder.measures.forEach((measure) => {
-    const writtenStartMs = playOrder.measureStartsMs[measure - 1];
-    const barEndMs = barStartMs + playOrder.measureStartsMs[measure] - writtenStartMs;
+  measures.forEach((measure) => {
+    const writtenStartMs = measureStartsMs[measure - 1];
+    const barEndMs = barStartMs + measureStartsMs[measure] - writtenStartMs;
     stepIndexesByMeasure.get(measure)?.forEach((stepIndex) => {
       played.push({ stepIndex, startMs: barStartMs + steps[stepIndex].startMs - writtenStartMs, barEndMs });
     });
@@ -326,11 +331,12 @@ export function usePlaybackEngine(
     }
 
     const nowMs = performance.now();
-    const getDurationMs = (stepIndex: number, position: number | null) => (
-      position === null
+    const getDurationMs = (stepIndex: number, position: number | null) => {
+      const playedMs = position === null ? undefined : playedSteps[position].durationMs;
+      return playedMs === undefined
         ? getPlaybackStepDurationMs(steps[stepIndex], tempo, playbackRate)
-        : playedSteps[position].durationMs / clampPlaybackRate(playbackRate)
-    );
+        : playedMs / clampPlaybackRate(playbackRate);
+    };
     const durationMs = getDurationMs(currentStepIndex, activePlayedPosition);
     const timingKey = `${tempo}:${playbackRate}`;
     if (

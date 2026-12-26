@@ -62,8 +62,23 @@ export interface TabTempoChange {
 export interface TabPlayOrder {
   /** Bar numbers in the order they are played. */
   measures: number[];
-  /** Start time of each printed bar, followed by the end time of the last one. */
-  measureStartsMs: number[];
+  /**
+   * Start time of each printed bar, followed by the end time of the last one. Left out for
+   * ASCII tabs, which have no rhythm.
+   */
+  measureStartsMs?: number[];
+}
+
+/** Repeat marks to print above one bar, when the strings do not show them. */
+export interface TabRepeatMark {
+  /** Bar number, counted from 1. */
+  bar: number;
+  isStart?: boolean;
+  isEnd?: boolean;
+  /** Times to play the section that ends at this bar. */
+  count?: number;
+  /** The passes of the ending that starts at this bar. */
+  passes?: number[];
 }
 
 export interface TabNoteEvent {
@@ -130,6 +145,7 @@ export interface ImportedTab {
   tempoChanges?: TabTempoChange[];
   /** Left out when the bars are played once each, in order. */
   playOrder?: TabPlayOrder;
+  repeatMarks?: TabRepeatMark[];
   tracks: TabTrack[];
   blocks: TabBlock[];
   chordDiagrams: ChordDiagram[];

@@ -1,5 +1,7 @@
 import * as alphaTab from '@coderline/alphatab';
 import { describe, expect, it } from 'vitest';
+import { parseAsciiTab } from '../../parsing/asciiTab';
+import { buildExportTabText } from '../../utils/tabExport';
 import { getTechniqueHints } from '../../utils/tabTechniques';
 import { BinaryReader } from './binaryReader';
 import {
@@ -341,6 +343,19 @@ describe('guitarProImporter', () => {
         'A|-------|-------|-------|',
         'E|-------|-------|-------|',
       ]);
+    });
+
+    it.each(cases)('exports $name so that it plays the same as an ASCII tab', async ({ bars, repeats, order }) => {
+      const tab = await parseBars('gp4', bars, repeats).tab;
+      (['normal', 'tabrebel'] as const).forEach((view) => {
+        expect(parseAsciiTab(buildExportTabText(tab, view), 'song.txt').playOrder?.measures).toEqual(order);
+      });
+    });
+
+    it('marks endings and counts above two', async () => {
+      const { repeatMarks } = await parseBars('gp4', cases[3].bars, cases[3].repeats).tab;
+      expect(repeatMarks).toEqual([{ bar: 2, count: 3, passes: [1, 2] }, { bar: 3, passes: [3] }]);
+      expect((await parseBars('gp4', cases[0].bars, cases[0].repeats).tab).repeatMarks).toBeUndefined();
     });
 
     it('leaves the order out for songs that play straight through', async () => {

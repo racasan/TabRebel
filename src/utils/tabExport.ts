@@ -33,7 +33,7 @@ export function buildExportTabText(
     : [];
 
   const tabText = viewMode === 'normal' ? tab.tabText : tab.flippedTabText;
-  const marksByRow = getTabMarksByRow(tabText, getDisplayNotesForTabView(track?.notes ?? [], viewMode));
+  const marksByRow = getTabMarksByRow(tabText, getDisplayNotesForTabView(track?.notes ?? [], viewMode), tab.repeatMarks);
   const body = tabText
     .split('\n')
     .flatMap((line, row) => [...(marksByRow.get(row) ?? []), line])

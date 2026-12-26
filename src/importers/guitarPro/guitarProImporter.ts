@@ -10,7 +10,7 @@ import type {
   TabTrack,
 } from '../../types/tab';
 import { NO_COMPATIBLE_GUITAR_TRACK_WARNING } from '../importValidation';
-import { getLegacyAlternateEndings, getPlayedBars, NO_BAR_MARKS, type GpBarMarks } from './barOrder';
+import { getLegacyAlternateEndings, getPlayedBars, getRepeatMarks, NO_BAR_MARKS, type GpBarMarks } from './barOrder';
 import { BinaryReader } from './binaryReader';
 import {
   addNoteEffects,
@@ -239,6 +239,7 @@ async function buildTrackChoices(context: TrackChoiceContext): Promise<GuitarPro
   const tempoMap = buildTempoMap(context.song);
   const tempoChanges: TabTempoChange[] = tempoMap.map(({ startMs, bpm }) => ({ startMs, bpm }));
   const playedBars = await getPlayedBars(context.song.bars);
+  const repeatMarks = getRepeatMarks(context.song.bars);
   const playOrder: TabPlayOrder | null = playedBars && {
     measures: playedBars,
     measureStartsMs: context.song.barStartTicks.map((tick) => tickToMs(tick, tempoMap)),
@@ -270,6 +271,7 @@ async function buildTrackChoices(context: TrackChoiceContext): Promise<GuitarPro
       ...(tempoChanges.length > 1 ? { tempoChanges } : {}),
       timeSignatures: context.song.timeSignatures,
       ...(playOrder ? { playOrder } : {}),
+      ...(repeatMarks.length > 0 ? { repeatMarks } : {}),
       tracks: [track],
       blocks: [rendered.block],
       chordDiagrams: [],

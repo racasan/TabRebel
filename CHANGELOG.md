@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.9 - 2026-12-26
+
+For ASCII tabs already in your library, import or paste the tab again and press **Save to library** to get their repeats. Do the same with Guitar Pro files to see their endings and repeat counts.
+
+### Added
+
+- Practice playback follows repeats in ASCII tabs:
+  - Repeat signs such as `|:` and `:|`, or `*`, `o`, or `.` beside the barline on the two middle strings. Without an opening sign, the repeat starts at the beginning of its line of tab, or after the previous repeat in that line.
+  - Counts such as `x4`, `3x`, or `play 3 times`, behind, above, or below a line of tab. The count is how often the part is played in total.
+  - Counts in section headings, such as `Verse (x2)`, which repeat everything up to the next heading.
+  - Endings above the strings, such as `|1.` and `|2.`, `1.____`, or `1st ending`.
+- Endings and repeat counts are shown above the tab and included in `.txt` exports, for ASCII and Guitar Pro tabs. An exported tab with repeats and endings plays the same when you import it again.
+- A warning when a count could mean more than one thing. That part then plays as written.
+
+### Fixed
+
+- A line of tab followed by words, such as `| repeat 3 times`, no longer makes TabRebel skip that whole section.
+- The first character after the string names, such as an opening repeat sign, is no longer mostly hidden.
+
+### Known gaps
+
+- Jumps such as D.C. and D.S. are not followed in ASCII tabs. They play in Guitar Pro files, but are not shown with the tab or included in exports.
+
 ## 0.1.8 - 2026-12-26
 
 For ASCII tabs already in your library, import or paste the tab again and press **Save to library** to get their palm muting.

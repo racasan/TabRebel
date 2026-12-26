@@ -2141,7 +2141,7 @@ label.setting-row {
 
 .sticky-string-label::before {
   position: absolute;
-  inset: 0 -0.45em 0 -96px;
+  inset: 0 0 0 -96px;
   z-index: -1;
   background: #1f2324;
   content: "";

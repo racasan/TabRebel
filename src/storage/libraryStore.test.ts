@@ -230,6 +230,13 @@ describe('libraryStore data safety', () => {
     saveLibraryItem({ ...parseAsciiTab(riff(5), 'good.txt'), playOrder }, 120, 'normal', 'player', 0);
     expect(reloadFromStorage()[0].tab.playOrder).toEqual(playOrder);
 
+    const asciiOrder = { measures: [1, 1] };
+    const repeatMarks = [{ bar: 1, count: 2 }, { bar: 'x' }] as unknown as ImportedTab['repeatMarks'];
+    saveLibraryItem({ ...parseAsciiTab(riff(6), 'ascii.txt'), playOrder: asciiOrder, repeatMarks }, 120, 'normal', 'player', 0);
+    const ascii = reloadFromStorage().find((item) => item.tab.sourceFileName === 'ascii.txt')?.tab;
+    expect(ascii?.playOrder).toEqual(asciiOrder);
+    expect(ascii?.repeatMarks).toEqual([{ bar: 1, count: 2 }]);
+
     const damaged = { ...playOrder, measures: [1, 3] };
     saveLibraryItem({ ...parseAsciiTab(riff(7), 'damaged.txt'), playOrder: damaged }, 120, 'normal', 'player', 0);
     const items = reloadFromStorage();

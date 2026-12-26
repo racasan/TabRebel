@@ -229,7 +229,7 @@ describe('usePlaybackEngine loop completion state', () => {
       const engineRef: { current?: PlaybackEngineState } = {};
       const events: string[] = [];
       function Harness() {
-        engineRef.current = usePlaybackEngine(engineNotes, 120, playOrder ? 'written' : 'stepped', playOrder);
+        engineRef.current = usePlaybackEngine(engineNotes, 120, playOrder?.measureStartsMs ? 'written' : 'stepped', playOrder);
         return null;
       }
       act(() => root.render(<Harness />));
@@ -328,6 +328,16 @@ describe('usePlaybackEngine loop completion state', () => {
         expect(engine().isPlaying).toBe(true);
         advance(50);
         expect(engine().isPlaying).toBe(false);
+        unmount();
+      });
+
+      it('plays each step for its own length when the bars have no written times', () => {
+        const { advance, engine, events, unmount } = mountEngine(barNotes, { measures: [1, 1, 3] });
+        act(() => engine().play());
+        advance(350);
+        expect(events).toEqual(['play:0', 'natural:1', 'natural:0', 'natural:1']);
+        advance(50);
+        expect(events.at(-1)).toBe('natural:3');
         unmount();
       });
 

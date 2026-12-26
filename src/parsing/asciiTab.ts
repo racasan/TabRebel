@@ -1,5 +1,6 @@
 import type { ChordDiagram, ImportedTab, StringNumber, TabBlock, TabNoteEvent, TabTechnique, TempoInfo } from '../types/tab';
 import { addPalmMutes, findPalmMuteSpans, isPalmMuteLine } from './palmMuteMarks';
+import { isRepeatMarkLine, readRepeats, type RepeatBlock } from './repeatMarks';
 
 const ASCII_EXTENSIONS = new Set(['txt', 'tab', 'text']);
 const DEFAULT_TEMPO = 120;
@@ -47,6 +48,7 @@ export function parseAsciiTab(text: string, fileName = 'Untitled tab'): Imported
   }
 
   const isTabLine = (lineIndex: number) => Boolean(parseTabLine(lines[lineIndex] ?? ''));
+  const repeatBlocks: RepeatBlock[] = [];
   let measureOffset = 0;
   let startMsOffset = 0;
   const notes = parsedBlocks.flatMap(({ block, parsedLines }, index) => {
@@ -59,9 +61,14 @@ export function parseAsciiTab(text: string, fileName = 'Untitled tab'): Imported
       startMsOffset,
     );
     addPalmMutes(blockNotes, findPalmMuteSpans(lines, isTabLine, block.startLine, block.endLine));
+    repeatBlocks.push(getRepeatBlock(block, parsedLines, measureOffset));
     measureOffset += getBlockMeasureCount(parsedLines);
     startMsOffset += getBlockDurationMs(parsedLines);
     return blockNotes;
+  });
+  const repeats = readRepeats(lines, isTabLine, repeatBlocks);
+  repeats.unclear.forEach((mark) => {
+    warnings.push(`Could not tell what "${mark}" repeats, so that part plays as written.`);
   });
   const tabText = getTabOnlyText(blocks);
   const supplementalText = getSupplementalText(lines, blocks);
@@ -79,6 +86,8 @@ export function parseAsciiTab(text: string, fileName = 'Untitled tab'): Imported
     flippedTabText: flipAsciiTabBlocks(tabText),
     supplementalText,
     tempo,
+    ...(repeats.measures ? { playOrder: { measures: repeats.measures } } : {}),
+    ...(repeats.marks.length > 0 ? { repeatMarks: repeats.marks } : {}),
     tracks: [
       {
         id: 'track-ascii-guitar',
@@ -181,12 +190,13 @@ function parseTabLine(line: string): ParsedTabLine | null {
   if (!match) return null;
 
   const [, prefix, label, spacing, bodyWithBars] = match;
-  if (!isTabBody(bodyWithBars)) return null;
+  const body = removeTrailingAnnotation(bodyWithBars);
+  if (!isTabBody(body)) return null;
 
   return {
     label,
     prefix: `${prefix}${label}${spacing}|`,
-    body: removeTrailingAnnotation(bodyWithBars),
+    body,
   };
 }
 
@@ -293,6 +303,19 @@ function extractNotesFromBlock(
   });
 
   return notes.sort((a, b) => a.startMs - b.startMs || a.string - b.string);
+}
+
+function getRepeatBlock(block: TabBlock, parsedLines: ParsedTabLine[], measureOffset: number): RepeatBlock {
+  return {
+    startLine: block.startLine,
+    endLine: block.endLine,
+    firstBar: measureOffset + 1,
+    barCount: getBlockMeasureCount(parsedLines),
+    bodies: parsedLines.map(({ body }) => body),
+    tails: parsedLines.map(({ prefix, body }, index) => block.lines[index].slice(prefix.length + body.length)),
+    bodyColumn: parsedLines[0].prefix.length,
+    getBar: (body, column) => measureOffset + getMeasureForColumn(body, column),
+  };
 }
 
 function getBlockMeasureCount(parsedLines: ParsedTabLine[]): number {
@@ -572,7 +595,8 @@ function detectTempo(text: string): TempoInfo {
 function inferTitle(lines: string[], fileName: string): string {
   const meaningfulLine = lines.find((line) => {
     const trimmed = line.trim();
-    return trimmed.length > 0 && !parseTabLine(trimmed) && !isPalmMuteLine(trimmed) && !/bpm|tempo|q\s*=/i.test(trimmed);
+    return trimmed.length > 0 && !parseTabLine(trimmed) && !isPalmMuteLine(trimmed) && !isRepeatMarkLine(trimmed)
+      && !/bpm|tempo|q\s*=/i.test(trimmed);
   });
 
   if (meaningfulLine) return meaningfulLine.trim().slice(0, 80);

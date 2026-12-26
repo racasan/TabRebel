@@ -472,6 +472,7 @@ export function ImportedTabSessionHost({
         autoScrollEnabled={isAutoScrollEnabled}
         onionSkinNotes={onionSkinNotes}
         notes={notes}
+        repeatMarks={currentTab.repeatMarks}
         viewMode={viewMode}
         supplementalText={currentTab.supplementalText}
         onExportTab={onExportTab}

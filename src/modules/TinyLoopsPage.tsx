@@ -607,6 +607,7 @@ export function TinyLoopsPage({
           loopSelection={importedLoopHighlight}
           marqueeNoteIds={importedSelection?.marqueeNoteIds}
           notes={tab.tracks[0]?.notes ?? []}
+          repeatMarks={tab.repeatMarks}
           viewMode={viewMode}
           showFileNotes={false}
           showTimelineNavigator

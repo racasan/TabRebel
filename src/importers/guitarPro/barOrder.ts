@@ -1,3 +1,5 @@
+import type { TabRepeatMark } from '../../types/tab';
+
 /** The repeat signs, endings, and jumps written on one bar. */
 export interface GpBarMarks {
   isRepeatStart: boolean;
@@ -45,6 +47,24 @@ export async function getPlayedBars(bars: readonly GpBarMarks[]): Promise<number
   const playedBars = generator.tickLookup.masterBars.map((played) => played.masterBar.index + 1);
   const isInOrder = playedBars.length === bars.length && playedBars.every((bar, index) => bar === index + 1);
   return isInOrder || playedBars.length === 0 || playedBars.length > MAX_PLAYED_BARS ? null : playedBars;
+}
+
+/** Marks for endings and for counts above two, which the repeat signs in the tab do not show. */
+export function getRepeatMarks(bars: readonly GpBarMarks[]): TabRepeatMark[] {
+  return bars.flatMap((bar, index) => {
+    const previous = bars[index - 1];
+    const isNewEnding = bar.alternateEndings > 0
+      && (bar.alternateEndings !== previous?.alternateEndings || previous.repeatCount > 0);
+    const passes = isNewEnding
+      ? Array.from({ length: 8 }, (_, pass) => pass + 1).filter((pass) => bar.alternateEndings & (1 << (pass - 1)))
+      : [];
+    if (bar.repeatCount <= 2 && passes.length === 0) return [];
+    return [{
+      bar: index + 1,
+      ...(bar.repeatCount > 2 ? { count: bar.repeatCount } : {}),
+      ...(passes.length > 0 ? { passes } : {}),
+    }];
+  });
 }
 
 /** GP3 and GP4 store an ending as "up to pass n", so earlier endings are taken out of it. */

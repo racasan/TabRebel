@@ -7,6 +7,7 @@ import type {
   TabNoteEvent,
   TabPitchPoint,
   TabPlayOrder,
+  TabRepeatMark,
   TabTechnique,
   TabTempoChange,
   TabTimeSignature,
@@ -51,6 +52,7 @@ export function unpackImportedTab(value: unknown): ImportedTab | null {
     flippedText: _flippedText,
     notes: _notes,
     playOrder,
+    repeatMarks: storedRepeatMarks,
     ...rest
   } = value;
   const tabText = value.tabText;
@@ -59,6 +61,7 @@ export function unpackImportedTab(value: unknown): ImportedTab | null {
   const sourceFileName = typeof value.sourceFileName === 'string' ? value.sourceFileName : title;
   const timeSignatures = filterRecords<TabTimeSignature>(value.timeSignatures, isTimeSignature);
   const tempoChanges = filterRecords<TabTempoChange>(value.tempoChanges, isTempoChange);
+  const repeatMarks = filterRecords<TabRepeatMark>(storedRepeatMarks, isRepeatMark);
 
   return {
     ...rest,
@@ -74,6 +77,7 @@ export function unpackImportedTab(value: unknown): ImportedTab | null {
     ...(timeSignatures.length > 0 ? { timeSignatures } : {}),
     ...(tempoChanges.length > 0 ? { tempoChanges } : {}),
     ...(isPlayOrder(playOrder) ? { playOrder } : {}),
+    ...(repeatMarks.length > 0 ? { repeatMarks } : {}),
     tracks: value.tracks.map(unpackTrack).filter((track): track is TabTrack => track !== null),
     blocks: unpackBlocks(value.blocks, tabText),
     chordDiagrams: filterRecords(value.chordDiagrams, isChordDiagram),
@@ -231,11 +235,17 @@ function isPlayOrder(value: unknown): value is TabPlayOrder {
   if (!isRecord(value)) return false;
   const { measures, measureStartsMs } = value;
   return Array.isArray(measures)
-    && Array.isArray(measureStartsMs)
-    && measureStartsMs.every(isFiniteNumber)
+    && (measureStartsMs === undefined || (Array.isArray(measureStartsMs) && measureStartsMs.every(isFiniteNumber)))
     && measures.every((measure) => (
-      Number.isInteger(measure) && measure >= 1 && measure < measureStartsMs.length
+      Number.isInteger(measure) && measure >= 1 && measure < (measureStartsMs?.length ?? Infinity)
     ));
+}
+
+function isRepeatMark(value: unknown): value is TabRepeatMark {
+  return isRecord(value)
+    && Number.isInteger(value.bar)
+    && (value.count === undefined || Number.isInteger(value.count))
+    && (value.passes === undefined || (Array.isArray(value.passes) && value.passes.every(Number.isInteger)));
 }
 
 function isPitchCurve(value: unknown): value is TabPitchPoint[] {

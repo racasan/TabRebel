@@ -1,4 +1,4 @@
-import type { TabNoteEvent, ViewMode } from '../types/tab';
+import type { TabNoteEvent, TabRepeatMark, ViewMode } from '../types/tab';
 import {
   getTabBarNumbersByRow,
   getTabBlockNumberRows,
@@ -40,10 +40,12 @@ export interface TabRenderModel {
 
 export function buildTabRenderModel({
   notes,
+  repeatMarks,
   text,
   viewMode,
 }: {
   notes: TabNoteEvent[];
+  repeatMarks?: readonly TabRepeatMark[];
   text: string;
   viewMode: ViewMode;
 }): TabRenderModel {
@@ -64,7 +66,7 @@ export function buildTabRenderModel({
 
   const guideCells = getTabGuideCells(text);
   const barNumbersByRow = getTabBarNumbersByRow(text);
-  const marksByRow = getTabMarksByRow(text, displayNotes);
+  const marksByRow = getTabMarksByRow(text, displayNotes, repeatMarks);
   const blockNumberRows = getTabBlockNumberRows(text);
   const stickyStringLabelRows = getStickyStringLabelRows(text);
   let timelineColumnCount = 1;

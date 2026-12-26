@@ -11,7 +11,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { Download, NotebookText, Printer } from 'lucide-react';
-import type { ChordDiagram, TabNoteEvent, ViewMode } from '../types/tab';
+import type { ChordDiagram, TabNoteEvent, TabRepeatMark, ViewMode } from '../types/tab';
 import { getPagedScrollPosition, shouldResetTabScroll } from '../utils/tabAutoScroll';
 import {
   getActiveTabCells,
@@ -41,6 +41,7 @@ export interface TabDisplayModuleProps {
   loopSelection?: TabLoopSelectionHighlight;
   marqueeNoteIds?: string[];
   notes?: TabNoteEvent[];
+  repeatMarks?: readonly TabRepeatMark[];
   viewMode: ViewMode;
   showHeadingActions?: boolean;
   showFileNotes?: boolean;
@@ -129,6 +130,7 @@ export function TabDisplayModule({
   loopSelection,
   marqueeNoteIds = EMPTY_MARQUEE_IDS,
   notes = EMPTY_NOTES,
+  repeatMarks,
   viewMode,
   showHeadingActions = true,
   showFileNotes = true,
@@ -196,8 +198,8 @@ export function TabDisplayModule({
   loopSelectionRef.current = loopSelection;
 
   const renderModel = useMemo(
-    () => buildTabRenderModel({ notes, text, viewMode }),
-    [notes, text, viewMode],
+    () => buildTabRenderModel({ notes, repeatMarks, text, viewMode }),
+    [notes, repeatMarks, text, viewMode],
   );
   const minimumTimelineWidth = 1 / Math.max(1, renderModel.timelineColumnCount);
   const timelineZoom = showTimelineNavigator

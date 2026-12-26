@@ -48,34 +48,54 @@ export function getTabGuideCells(text: string): Set<string> {
   return cells;
 }
 
+export interface TabBar {
+  number: number;
+  /** First row of the bar's tab block. */
+  row: number;
+  /** Columns of the barlines around it. */
+  startColumn: number;
+  endColumn: number;
+}
+
+export function getTabBars(text: string): TabBar[] {
+  const lines = text.split('\n');
+  const bars: TabBar[] = [];
+
+  getTabBlockNumberRows(text).forEach((_blockNumber, row) => {
+    const line = lines[row];
+    let startColumn = line.indexOf('|');
+    while (startColumn >= 0) {
+      const nextBar = line.indexOf('|', startColumn + 1);
+      const segment = line.slice(startColumn + 1, nextBar < 0 ? undefined : nextBar);
+      // Double barlines and text after the closing barline do not start a bar.
+      const isBar = nextBar < 0 ? segment.includes('-') : segment.trim().length > 0;
+      if (isBar) {
+        bars.push({ number: bars.length + 1, row, startColumn, endColumn: nextBar < 0 ? line.length : nextBar });
+      }
+      startColumn = nextBar;
+    }
+  });
+
+  return bars;
+}
+
 /** Bar numbers for each tab block, as block start row -> barline column -> bar number. */
 export function getTabBarNumbersByRow(text: string): Map<number, Map<number, number>> {
   const lines = text.split('\n');
   const numbersByRow = new Map<number, Map<number, number>>();
-  let barNumber = 0;
+  const bars = getTabBars(text);
 
   getTabBlockNumberRows(text).forEach((_blockNumber, row) => {
     const sharedColumns = new Set(getTabGuideColumns(lines.slice(row, row + TAB_BLOCK_LINE_COUNT).join('\n')));
     const line = lines[row];
     const firstBar = line.indexOf('|');
-    const numbers = new Map<number, number>();
-    let barStart = firstBar;
-
-    while (barStart >= 0) {
-      const nextBar = line.indexOf('|', barStart + 1);
-      const segment = line.slice(barStart + 1, nextBar < 0 ? undefined : nextBar);
-      // Double barlines and text after the closing barline do not start a bar.
-      const isBar = nextBar < 0 ? segment.includes('-') : segment.trim().length > 0;
-      if (isBar) {
-        barNumber += 1;
-        if (barStart > firstBar && sharedColumns.has(barStart) && line.slice(firstBar + 1, barStart).replaceAll('|', '').trim()) {
-          numbers.set(barStart, barNumber);
-        }
-      }
-      barStart = nextBar;
-    }
-
-    numbersByRow.set(row, numbers);
+    const numberedBars = bars.filter(({ row: barRow, startColumn }) => (
+      barRow === row
+      && startColumn > firstBar
+      && sharedColumns.has(startColumn)
+      && line.slice(firstBar + 1, startColumn).replaceAll('|', '').trim()
+    ));
+    numbersByRow.set(row, new Map(numberedBars.map(({ startColumn, number }) => [startColumn, number])));
   });
 
   return numbersByRow;
