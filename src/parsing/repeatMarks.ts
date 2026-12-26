@@ -1,4 +1,5 @@
 import type { TabRepeatMark } from '../types/tab';
+import { hasJumpMark, readJumps, removeJumpMarks, type Jump, type Jumps } from './jumpMarks';
 import { findMarkLines } from './markLines';
 import { removePalmMuteMarks } from './palmMuteMarks';
 
@@ -48,7 +49,13 @@ function readCounts(line: string): CountMark[] {
 
 /** Whether a line has no other words or numbers than counts, chord names, and palm mute marks. */
 function isPlainMarkLine(line: string): boolean {
-  return !/[\p{L}\d]/u.test(removePalmMuteMarks(line).replace(COUNT, ' ').replace(CHORD_NAME, ' '));
+  return !/[\p{L}\d]/u.test(removeJumpMarks(removePalmMuteMarks(line)).replace(COUNT, ' ').replace(CHORD_NAME, ' '));
+}
+
+/** Whether a line without its jump marks has no other words than marks and section names. */
+function isOnlyJumpMarks(rest: string): boolean {
+  const withoutEndings = readEndings(rest).reduce((line, { text }) => line.replace(text, ' '), rest);
+  return isPlainMarkLine(withoutEndings.replace(new RegExp(SECTION_NAME, 'gi'), ' '));
 }
 
 function readCountLine(line: string): CountMark[] {
@@ -73,15 +80,21 @@ function readEndings(line: string): Array<Mark & { passes: number[] }> {
   });
 }
 
+/** Whether a line holds only "Fine" or "Coda", which could also be a title. */
+export function isJumpTargetLine(line: string): boolean {
+  return /^\W*(?:fine|coda)\W*$/i.test(line);
+}
+
 /** Whether a line holds only repeat signs, counts, or endings, so it is not a title. */
 export function isRepeatMarkLine(line: string): boolean {
   const signs = readSignLine(line);
+  if (hasJumpMark(line) && isPlainMarkLine(line.replace(/segno/gi, ' '))) return true;
   if (readCountLine(line).length + signs.starts.length + signs.ends.length > 0) return true;
   return readEndings(line).length > 0 && !/[\p{L}\d]/u.test(line.replace(ENDING, ' '));
 }
 
 function isHeading(line: string): boolean {
-  return line.trim().length <= MAX_HEADING_LENGTH && SECTION_NAME.test(line);
+  return line.trim().length <= MAX_HEADING_LENGTH && SECTION_NAME.test(removeJumpMarks(line));
 }
 
 /** Bars with a sign at their start or end, such as "|:" and ":|", or dots on the two middle strings. */
@@ -115,7 +128,7 @@ export function readRepeats(
   lines: readonly string[],
   isTabLine: (lineIndex: number) => boolean,
   blocks: readonly RepeatBlock[],
-): { measures: number[] | null; marks: TabRepeatMark[]; unclear: string[] } {
+): { measures: number[] | null; marks: TabRepeatMark[]; unclear: string[]; unclearJumps: string[] } {
   const starts = new Set<number>();
   /** Times to play the section that ends at a bar. Null when no count is written. */
   const ends = new Map<number, number | null>();
@@ -201,7 +214,7 @@ export function readRepeats(
     // Other text inside the section leaves open which of its lines the count is for.
     const isOneSection = !/\b(?:above|previous)\b/i.test(line)
       && !lines.slice(lineIndex + 1, last.startLine).some((text, offset) => (
-        !isTabLine(lineIndex + 1 + offset) && /\p{L}{3}/u.test(removePalmMuteMarks(text).replace(CHORD_NAME, ' '))
+        !isTabLine(lineIndex + 1 + offset) && /\p{L}{3}/u.test(removeJumpMarks(removePalmMuteMarks(text)).replace(CHORD_NAME, ' '))
       ));
     if (sectionEnds.length === 1 && !ends.get(sectionEnds[0])) {
       ends.set(sectionEnds[0], count.count);
@@ -214,8 +227,11 @@ export function readRepeats(
   });
 
   const barTotal = blocks.reduce((total, block) => total + block.barCount, 0);
-  if (ends.size === 0) return { measures: null, marks: [], unclear };
-  const { measures, sections } = getPlayedBars(barTotal, blocks, starts, ends, endings);
+  const jumps = readJumps(lines, isTabLine, blocks, isOnlyJumpMarks);
+  const unclearJumps = jumps.unclear;
+  if (ends.size === 0 && jumps.jumps.length === 0) return { measures: null, marks: [], unclear, unclearJumps };
+  const sections = findSections(barTotal, blocks, starts, ends, endings);
+  const measures = getPlayedBars(barTotal, sections, jumps);
 
   const marks = new Map<number, TabRepeatMark>();
   const addMark = (bar: number, mark: Omit<TabRepeatMark, 'bar'>) => marks.set(bar, { bar, ...marks.get(bar), ...mark });
@@ -231,74 +247,123 @@ export function readRepeats(
     const count = ends.get(end) ?? (shownEnds.has(end) ? null : 2);
     if (count && !shownCounts.has(end)) addMark(end, { count });
   });
-  return { measures, marks: [...marks.values()].sort((a, b) => a.bar - b.bar), unclear };
+  jumps.labels.forEach(({ bar, label }) => addMark(bar, { labels: [...(marks.get(bar)?.labels ?? []), label] }));
+  return { measures, marks: [...marks.values()].sort((a, b) => a.bar - b.bar), unclear, unclearJumps };
 }
 
 interface RepeatSection {
   start: number;
   /** Where the repeat would start without a start sign. */
   lineStart: number;
+  /** The first bar with an end sign. */
   end: number;
+  /** The last bar, which is a later one when there are endings. */
+  last: number;
+  passCount: number;
   group: EndingMark[];
 }
 
-function getPlayedBars(
+/** Finds the repeated sections, which never overlap, in order. */
+function findSections(
   barTotal: number,
   blocks: readonly RepeatBlock[],
   starts: ReadonlySet<number>,
   ends: ReadonlyMap<number, number | null>,
   endings: readonly EndingMark[],
-): { measures: number[]; sections: RepeatSection[] } {
-  const measures: number[] = [];
+): RepeatSection[] {
   const sections: RepeatSection[] = [];
   let openStart: number | null = null;
-  let sectionStart = 1;
-
-  const playThrough = (last: number, shouldPlay: (bar: number) => boolean = () => true) => {
-    for (let bar = sectionStart; bar <= last; bar += 1) if (shouldPlay(bar)) measures.push(bar);
-  };
-  const beginAt = (bar: number) => {
-    playThrough(bar - 1);
-    sectionStart = bar;
-  };
+  let firstFree = 1;
 
   for (let bar = 1; bar <= barTotal; bar += 1) {
     if (starts.has(bar)) openStart = bar;
     if (!ends.has(bar)) continue;
 
     // Without a start sign, the repeat goes back to the start of its line of tab.
-    const lineStart = Math.max(1, ...blocks.map(({ firstBar }) => firstBar).filter((firstBar) => firstBar <= bar));
-    const defaultStart = Math.max(sectionStart, lineStart);
-    beginAt(Math.max(sectionStart, openStart ?? lineStart));
+    const lineStart = Math.max(firstFree, ...blocks.map(({ firstBar }) => firstBar).filter((firstBar) => firstBar <= bar));
+    const start = Math.max(firstFree, openStart ?? lineStart);
     openStart = null;
 
-    const group = findEndingGroup(endings, ends, sectionStart, bar);
-    sections.push({ start: sectionStart, lineStart: defaultStart, end: bar, group });
-    const lastPass = Math.max(2, ends.get(bar) ?? 0, ...group.flatMap(({ passes }) => passes));
+    const group = findEndingGroup(endings, starts, ends, start, bar);
     const last = group.at(-1)?.bar ?? bar;
-    // The last ending closes the repeat, and the first one takes the passes nobody claims.
-    const claimed = new Set(group.slice(1, -1).flatMap(({ passes }) => passes));
-    const getEndingIndex = (pass: number) => {
-      if (pass === lastPass) return group.length - 1;
-      return claimed.has(pass) ? group.findIndex(({ passes }) => passes.includes(pass)) : 0;
-    };
-    for (let pass = 1; pass <= lastPass; pass += 1) {
-      const ending = getEndingIndex(pass);
-      playThrough(last, (played) => {
-        const barEnding = group.filter((mark) => mark.bar <= played).length - 1;
-        return barEnding < 0 || barEnding === ending;
-      });
-    }
-    sectionStart = last + 1;
+    sections.push({
+      start,
+      lineStart,
+      end: bar,
+      last,
+      passCount: Math.max(2, ends.get(bar) ?? 0, ...group.flatMap(({ passes }) => passes)),
+      group,
+    });
+    firstFree = last + 1;
     bar = last;
   }
-  playThrough(barTotal);
-  return { measures, sections };
+  return sections;
+}
+
+/** Whether a bar of a section is played in a pass, or left out because it is in another ending. */
+function isPlayedInPass({ group, passCount }: RepeatSection, bar: number, pass: number): boolean {
+  const barEnding = group.filter((mark) => mark.bar <= bar).length - 1;
+  if (barEnding < 0) return true;
+  // The last ending closes the repeat, and the first one takes the passes nobody claims.
+  if (pass === passCount) return barEnding === group.length - 1;
+  const claimedBy = group.slice(1, -1).findIndex(({ passes }) => passes.includes(pass));
+  return barEnding === claimedBy + 1;
+}
+
+/** After a jump, each repeat is played once, with its last ending. Each jump is taken once. */
+function getPlayedBars(barTotal: number, sections: readonly RepeatSection[], jumps: Jumps): number[] {
+  const measures: number[] = [];
+  const takenJumps = new Set<Jump>();
+  let activeJump: Jump | null = null;
+
+  /** Where playback goes on after a bar, or null for the next one. */
+  const getJumpTarget = (bar: number, isLastPass: boolean): number | null => {
+    if (activeJump) {
+      if (activeJump.stop === 'fine' && jumps.fines.has(bar)) return barTotal + 1;
+      const coda = activeJump.stop === 'coda' ? jumps.codas.get(bar) : undefined;
+      if (coda === undefined) return null;
+      activeJump = null;
+      return coda;
+    }
+    const jump = isLastPass ? jumps.jumps.find((entry) => entry.bar === bar && !takenJumps.has(entry)) : undefined;
+    if (!jump) return null;
+    takenJumps.add(jump);
+    activeJump = jump;
+    return jump.target;
+  };
+
+  const playSection = (section: RepeatSection, from: number): number => {
+    const { last, passCount } = section;
+    for (let pass = activeJump ? passCount : 1; pass <= passCount; pass += 1) {
+      for (let bar = pass === passCount ? Math.max(from, section.start) : section.start; bar <= last; bar += 1) {
+        if (!isPlayedInPass(section, bar, pass)) continue;
+        measures.push(bar);
+        const target = getJumpTarget(bar, pass === passCount);
+        if (target !== null) return target;
+      }
+    }
+    return last + 1;
+  };
+
+  let bar = 1;
+  while (bar <= barTotal) {
+    const current = bar;
+    // A jump can land inside a repeat, but a coda there is played straight on.
+    const section = sections.find(({ start, last }) => start === current || (activeJump && start < current && current <= last));
+    if (section) {
+      bar = playSection(section, current);
+    } else {
+      measures.push(current);
+      bar = getJumpTarget(current, true) ?? current + 1;
+    }
+  }
+  return measures;
 }
 
 /** The endings of one repeat: "1." before its end sign, then each next one right after an end sign. */
 function findEndingGroup(
   endings: readonly EndingMark[],
+  starts: ReadonlySet<number>,
   ends: ReadonlyMap<number, number | null>,
   start: number,
   firstEnd: number,
@@ -316,6 +381,11 @@ function findEndingGroup(
     if (!next) break;
     group.push({ bar: nextBar, passes: next.passes });
     end = [...ends.keys()].filter((bar) => bar >= nextBar).sort((a, b) => a - b)[0];
+    // The next end sign belongs to a repeat of its own when that one has its own start.
+    const nextEnd = end;
+    const isOwnRepeat = [...starts, ...endings.filter(({ passes }) => passes[0] === 1).map(({ bar }) => bar)]
+      .some((bar) => bar >= nextBar && bar <= nextEnd);
+    if (isOwnRepeat) break;
   }
   return group.length > 1 ? group : [];
 }

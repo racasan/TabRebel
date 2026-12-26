@@ -1,6 +1,6 @@
 import type { ChordDiagram, ImportedTab, StringNumber, TabBlock, TabNoteEvent, TabTechnique, TempoInfo } from '../types/tab';
 import { addPalmMutes, findPalmMuteSpans, isPalmMuteLine } from './palmMuteMarks';
-import { isRepeatMarkLine, readRepeats, type RepeatBlock } from './repeatMarks';
+import { isJumpTargetLine, isRepeatMarkLine, readRepeats, type RepeatBlock } from './repeatMarks';
 
 const ASCII_EXTENSIONS = new Set(['txt', 'tab', 'text']);
 const DEFAULT_TEMPO = 120;
@@ -69,6 +69,9 @@ export function parseAsciiTab(text: string, fileName = 'Untitled tab'): Imported
   const repeats = readRepeats(lines, isTabLine, repeatBlocks);
   repeats.unclear.forEach((mark) => {
     warnings.push(`Could not tell what "${mark}" repeats, so that part plays as written.`);
+  });
+  repeats.unclearJumps.forEach((mark) => {
+    warnings.push(`Could not find where "${mark}" goes, so playback does not follow it.`);
   });
   const tabText = getTabOnlyText(blocks);
   const supplementalText = getSupplementalText(lines, blocks);
@@ -593,8 +596,11 @@ function detectTempo(text: string): TempoInfo {
 }
 
 function inferTitle(lines: string[], fileName: string): string {
-  const meaningfulLine = lines.find((line) => {
+  const firstLine = lines.findIndex((line) => line.trim() !== '');
+  const meaningfulLine = lines.find((line, index) => {
     const trimmed = line.trim();
+    const standsAlone = index === firstLine && !lines[index + 1]?.trim();
+    if (isJumpTargetLine(trimmed) && !standsAlone) return false;
     return trimmed.length > 0 && !parseTabLine(trimmed) && !isPalmMuteLine(trimmed) && !isRepeatMarkLine(trimmed)
       && !/bpm|tempo|q\s*=/i.test(trimmed);
   });

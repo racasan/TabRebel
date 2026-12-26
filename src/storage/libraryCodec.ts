@@ -245,7 +245,8 @@ function isRepeatMark(value: unknown): value is TabRepeatMark {
   return isRecord(value)
     && Number.isInteger(value.bar)
     && (value.count === undefined || Number.isInteger(value.count))
-    && (value.passes === undefined || (Array.isArray(value.passes) && value.passes.every(Number.isInteger)));
+    && (value.passes === undefined || (Array.isArray(value.passes) && value.passes.every(Number.isInteger)))
+    && (value.labels === undefined || (Array.isArray(value.labels) && value.labels.every((label) => typeof label === 'string')));
 }
 
 function isPitchCurve(value: unknown): value is TabPitchPoint[] {

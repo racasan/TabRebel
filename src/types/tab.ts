@@ -79,6 +79,8 @@ export interface TabRepeatMark {
   count?: number;
   /** The passes of the ending that starts at this bar. */
   passes?: number[];
+  /** Jump marks: "Segno" and "Coda" start the bar, and others such as "D.C. al Fine" end it. */
+  labels?: string[];
 }
 
 export interface TabNoteEvent {

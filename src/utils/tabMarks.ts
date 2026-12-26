@@ -4,6 +4,7 @@ import { getTabBars, getTabBlockNumberRows, TAB_BLOCK_LINE_COUNT, type TabBar } 
 const PALM_MUTE_LABEL = 'P.M.';
 /** For notes so close together that the usual label would reach the next open one. */
 const SHORT_PALM_MUTE_LABEL = 'PM';
+const START_LABEL = /^(?:Segno|Double Segno|Coda|Double Coda)$/;
 
 /** Rows to print above each tab block for its repeats, tremolo bar, and palm muting, by the block's first row. */
 export function getTabMarksByRow(
@@ -15,7 +16,8 @@ export function getTabMarksByRow(
   const hasNoteMarks = notes.some((note) => findTechnique(note, 'palm-mute') || findTechnique(note, 'tremolo-bar'));
   if (!hasNoteMarks && repeatMarks.length === 0) return marksByRow;
   const markByBar = new Map(repeatMarks.map((mark) => [mark.bar, mark]));
-  const markedBars = getTabBars(text).flatMap((bar): MarkedBar[] => {
+  const bars = getTabBars(text);
+  const markedBars = bars.flatMap((bar): MarkedBar[] => {
     const mark = markByBar.get(bar.number);
     return mark ? [{ ...bar, mark }] : [];
   });
@@ -30,6 +32,7 @@ export function getTabMarksByRow(
     const sortedBeats = [...beats].sort(([first], [second]) => first - second);
     const blockBars = markedBars.filter((bar) => bar.row === row);
     const rows = [
+      ...getLabelRows(blockBars, (bars.find((bar) => bar.row === row)?.startColumn ?? 0) + 1),
       getEndingRow(blockBars),
       getRepeatRow(blockBars),
       getTremoloBarRow(sortedBeats),
@@ -58,6 +61,20 @@ function getEndingRow(bars: MarkedBar[]): string {
 function formatPasses(passes: number[]): string {
   const isRange = passes.length > 2 && passes.every((pass, index) => pass === passes[0] + index);
   return isRange ? `${passes[0]}-${passes[passes.length - 1]}` : passes.join(',');
+}
+
+/** Segno and Coda stand at the start of their bar and the other marks at its end. */
+function getLabelRows(markedBars: MarkedBar[], lineStart: number): string[] {
+  const rows: string[] = [];
+  markedBars.forEach(({ mark, startColumn, endColumn }) => mark.labels?.forEach((label) => {
+    const column = START_LABEL.test(label)
+      ? startColumn + 1
+      : Math.max(lineStart, endColumn - label.length);
+    const freeRow = rows.findIndex((row) => row.length < column);
+    const rowIndex = freeRow < 0 ? rows.length : freeRow;
+    rows[rowIndex] = (rows[rowIndex] ?? '').padEnd(column) + label;
+  }));
+  return rows;
 }
 
 function getRepeatRow(bars: MarkedBar[]): string {

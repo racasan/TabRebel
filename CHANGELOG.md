@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.1.10 - 2026-12-26
+
+For ASCII tabs already in your library, import or paste the tab again and press **Save to library** to get their jumps. Do the same with Guitar Pro files to see their jump marks.
+
+### Added
+
+- Practice playback follows jumps in ASCII tabs: `D.C.`, `D.S.`, `al Fine`, `al Coda`, `To Coda`, `Coda`, and `Segno`, and the signs `§` and `⊕`. The marks can be above, below, or behind a line of tab, or on a line of their own. After a jump, each repeat plays once with its last ending, as in Guitar Pro files.
+- Jump marks are shown above the tab and included in `.txt` exports, for ASCII and Guitar Pro tabs.
+- A warning when a jump has nowhere to go, such as `D.C. al Fine` without a `Fine`. The tab then plays as written.
+
+### Fixed
+
+- In ASCII tabs, a repeat with a third ending no longer gets mixed up with an earlier repeat that has only two. In v0.1.9, such tabs played bars in the wrong order.
+
+### Known gaps
+
+- `D.S.S.` and `Double Coda` jumps play in Guitar Pro files, but not in ASCII tabs.
+
 ## 0.1.9 - 2026-12-26
 
 For ASCII tabs already in your library, import or paste the tab again and press **Save to library** to get their repeats. Do the same with Guitar Pro files to see their endings and repeat counts.

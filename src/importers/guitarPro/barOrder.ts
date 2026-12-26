@@ -18,6 +18,15 @@ export const NO_BAR_MARKS: GpBarMarks = {
   directions: new Set(),
 };
 
+/** alphaTab direction values, in the order they are numbered. */
+const DIRECTION_LABELS = [
+  'Fine', 'Segno', 'Double Segno', 'Coda', 'Double Coda',
+  'D.C.', 'D.C. al Coda', 'D.C. al Double Coda', 'D.C. al Fine',
+  'D.S.', 'D.S. al Coda', 'D.S. al Double Coda', 'D.S. al Fine',
+  'D.S.S.', 'D.S.S. al Coda', 'D.S.S. al Double Coda', 'D.S.S. al Fine',
+  'To Coda', 'To Double Coda',
+];
+
 const MAX_PLAYED_BARS = 20_000;
 
 /**
@@ -49,7 +58,7 @@ export async function getPlayedBars(bars: readonly GpBarMarks[]): Promise<number
   return isInOrder || playedBars.length === 0 || playedBars.length > MAX_PLAYED_BARS ? null : playedBars;
 }
 
-/** Marks for endings and for counts above two, which the repeat signs in the tab do not show. */
+/** Marks for jumps, endings, and counts above two, which the repeat signs in the tab do not show. */
 export function getRepeatMarks(bars: readonly GpBarMarks[]): TabRepeatMark[] {
   return bars.flatMap((bar, index) => {
     const previous = bars[index - 1];
@@ -58,11 +67,13 @@ export function getRepeatMarks(bars: readonly GpBarMarks[]): TabRepeatMark[] {
     const passes = isNewEnding
       ? Array.from({ length: 8 }, (_, pass) => pass + 1).filter((pass) => bar.alternateEndings & (1 << (pass - 1)))
       : [];
-    if (bar.repeatCount <= 2 && passes.length === 0) return [];
+    const labels = DIRECTION_LABELS.filter((_, direction) => bar.directions.has(direction));
+    if (bar.repeatCount <= 2 && passes.length === 0 && labels.length === 0) return [];
     return [{
       bar: index + 1,
       ...(bar.repeatCount > 2 ? { count: bar.repeatCount } : {}),
       ...(passes.length > 0 ? { passes } : {}),
+      ...(labels.length > 0 ? { labels } : {}),
     }];
   });
 }
