@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.7 - 2026-12-26
+
+For Guitar Pro songs already in your library, import the file again and press **Save to library** to get these grace note bends.
+
+### Added
+
+- Grace notes in GP3, GP4, and GP5 files that bend into their main note play the bend on both guitar sounds. The tab shows them as `5b7`: fret 5 is bent up until it sounds like fret 7. A grace note marked to bend into the same or a lower fret plays without the bend.
+
+### Fixed
+
+- A bend written on a grace note in a GPX or GP file plays again. In 0.1.6 the note stayed at its starting pitch, or jumped straight to the bent one when it was held into the main note.
+
 ## 0.1.6 - 2026-12-26
 
 For Guitar Pro songs already in your library, import the file again and press **Save to library** to get their grace notes with the right timing.

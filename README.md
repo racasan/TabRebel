@@ -11,7 +11,7 @@
 Grab the latest pre-built Windows release from the **[GitHub Releases page](https://github.com/racasan/TabRebel/releases/latest)**:
 
 - **`TabRebel-Setup.exe`** — Standard Windows installer.
-- **`TabRebel-v0.1.6-win32-x64-portable.zip`** — Portable build (unzip and run `TabRebel.exe`, no installation needed).
+- **`TabRebel-v0.1.7-win32-x64-portable.zip`** — Portable build (unzip and run `TabRebel.exe`, no installation needed).
 
 > **Updating?** Import your Guitar Pro files again and press **Save to library** to get their repeats, bends, slides, hammer-ons, vibrato, and harmonics. Coming from v0.1.0, export a library backup first and read the [v0.1.1 notes](CHANGELOG.md#011---2026-12-26): v0.1.0 cannot correctly read a library that a newer version has saved.
 

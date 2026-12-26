@@ -115,6 +115,19 @@ describe('getNoteStartOffsetSeconds', () => {
 });
 
 describe('buildSyntheticPluckVoiceMessage', () => {
+  it('lets a note that a grace note was bent into ring on at its own pitch', () => {
+    const main = {
+      id: 'main', trackId: 't', measure: 1, beat: 2, string: 1 as const, fret: 7, startMs: 500, durationMs: 500, sourceLine: 0, sourceColumn: 0,
+      techniques: [{ type: 'bend' as const, symbol: 'b', fromFret: 5 }],
+    };
+    const voice = buildSyntheticPluckVoiceMessage(main, 70);
+    expect(voice.isLegato).toBe(true);
+    expect(voice.targetFrequency).toBeUndefined();
+    // Its own bend still plays.
+    const bent = buildSyntheticPluckVoiceMessage({ ...main, techniques: [...main.techniques, { type: 'bend', symbol: 'b', targetFret: 9 }] }, 70);
+    expect(bent.targetFrequency! / bent.frequency).toBeCloseTo(2 ** (2 / 12));
+  });
+
   const note = {
     id: 'note', trackId: 'track', string: 1 as const, fret: 9, startMs: 0, durationMs: 2000, sourceLine: 0, sourceColumn: 0,
   };

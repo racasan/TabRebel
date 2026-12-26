@@ -84,6 +84,10 @@ function getTechniqueHint(technique: TabTechnique): string {
     return `${TECHNIQUE_LABELS[technique.type]} from ${technique.fromFret}`;
   }
 
+  if (technique.type === 'bend' && technique.fromFret !== undefined) {
+    return `${TECHNIQUE_LABELS[technique.type]} from ${technique.fromFret}`;
+  }
+
   if (technique.type === 'bend' && technique.targetFret !== undefined) {
     return `${TECHNIQUE_LABELS[technique.type]} toward ${formatBendFret(technique.targetFret)}`;
   }

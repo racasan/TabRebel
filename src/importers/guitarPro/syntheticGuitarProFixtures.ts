@@ -20,7 +20,7 @@ export interface SyntheticGpNoteSpec {
   trill?: [fret: number, speed: number];
   /** Stored on the whole beat. */
   tap?: boolean;
-  /** Grace note before this one: its fret (-1 for a muted one), 1 to slide or 3 to hammer into this note, and its length code. */
+  /** Grace note before this one: its fret (-1 for a muted one), 1 to slide, 2 to bend, or 3 to hammer into this note, and its length code. */
   grace?: [fret: number, lead: number, length?: number];
 }
 

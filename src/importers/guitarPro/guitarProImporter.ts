@@ -25,7 +25,14 @@ import {
   type GpNoteEffects,
   type GpTrill,
 } from './noteTechniques';
-import { getGraceTicks, loadScoreWithGraceTicks, placeGraceNotes } from './graceNotes';
+import {
+  addGraceEffects,
+  getStoredGrace,
+  loadScoreWithGraces,
+  placeGraceNotes,
+  type GpGrace,
+  type StoredGrace,
+} from './graceNotes';
 import { sanitizeImportedTrackName } from './trackName';
 
 type GuitarProExtension = 'gp3' | 'gp4';
@@ -116,7 +123,7 @@ const LEGACY_TRILL_SPEEDS: Record<number, number | undefined> = { 1: 16, 2: 32, 
 const DEFAULT_TRILL_SPEED = 32;
 const ALPHATAB_GRACE_ON_BEAT = 1;
 const TAPPING_CODE = 1;
-// How a GP3 or GP4 grace note leads to its main note. A bend (2) is not imported.
+// How a GP3 or GP4 grace note is connected to its main note. A bend is part of the stored grace note.
 const LEGACY_GRACE_LEADS: Record<number, GpNoteEffects['leadsTo']> = { 1: 'slide', 3: 'hammer-pull' };
 // alphaTab's HarmonicType.
 const HARMONICS: Record<number, GpHarmonicType | undefined> = {
@@ -185,12 +192,12 @@ async function parseAlphaTabGuitarProTrackChoices(
   extension: AlphaTabGuitarProExtension,
 ): Promise<GuitarProTrackChoice[]> {
   let score: AlphaTabScore;
-  let storedGraceTicks: Map<object, number>;
+  let storedGraces: Map<object, StoredGrace>;
   try {
     const alphaTab = await import('@coderline/alphatab');
-    const loaded = loadScoreWithGraceTicks(alphaTab, new Uint8Array(buffer));
+    const loaded = loadScoreWithGraces(alphaTab, new Uint8Array(buffer));
     score = loaded.score as AlphaTabScore;
-    storedGraceTicks = loaded.graceTicks;
+    storedGraces = loaded.storedGraces;
   } catch (error) {
     throw new Error(`Unsupported Guitar Pro version. AlphaTab could not parse this ${extension.toUpperCase()} file.`, {
       cause: error,
@@ -198,7 +205,7 @@ async function parseAlphaTabGuitarProTrackChoices(
   }
 
   const tempo = clampTempo(score.tempo);
-  const song = readAlphaTabSong(score, tempo, storedGraceTicks);
+  const song = readAlphaTabSong(score, tempo, storedGraces);
   const title = score.title?.trim() || fileName.replace(/\.[^.]+$/, '') || 'Untitled Guitar Pro file';
   return buildTrackChoices({
     song,
@@ -381,9 +388,9 @@ interface AlphaTabNote {
   trillSpeed: number;
 }
 
-function readAlphaTabSong(score: AlphaTabScore, tempo: number, storedGraceTicks: Map<object, number>): GpSong {
+function readAlphaTabSong(score: AlphaTabScore, tempo: number, storedGraces: Map<object, StoredGrace>): GpSong {
   const warnings: string[] = [];
-  const tracks = score.tracks.map((track) => readAlphaTabTrack(track, warnings, storedGraceTicks));
+  const tracks = score.tracks.map((track) => readAlphaTabTrack(track, warnings, storedGraces));
   const lastBar = score.masterBars[score.masterBars.length - 1];
 
   return {
@@ -436,7 +443,7 @@ function getAlphaTabTimeSignatures(masterBars: AlphaTabMasterBar[]): TabTimeSign
 function readAlphaTabTrack(
   track: AlphaTabTrack,
   warnings: string[],
-  storedGraceTicks: Map<object, number>,
+  storedGraces: Map<object, StoredGrace>,
 ): GpTrack {
   const staff = track.staves.find((candidate) => candidate.tuning.length >= 4) ?? track.staves[0];
   const tuningValues = staff?.tuning.slice(0, 7) ?? standardTuningValues();
@@ -451,13 +458,14 @@ function readAlphaTabTrack(
       voice.beats.forEach((beat) => {
         const isGrace = beat.graceType !== 0;
         // GP5 grace notes belong to one note each, so those of a chord sound together.
-        const storedTicks = storedGraceTicks.get(beat);
-        const isWithPreviousGrace = storedTicks !== undefined && graceTicks > 0;
+        const storedGrace = storedGraces.get(beat);
+        const isWithPreviousGrace = storedGrace !== undefined && graceTicks > 0;
         if (!isWithPreviousGrace) beatNumber += 1;
-        const grace = isGrace
+        const grace: GpGrace | undefined = isGrace
           ? {
-            offsetTicks: storedTicks === undefined ? graceTicks : 0,
-            ticks: storedTicks ?? beat.playbackDuration,
+            ticks: beat.playbackDuration,
+            ...storedGrace,
+            offsetTicks: storedGrace ? 0 : graceTicks,
             isOnBeat: beat.graceType === ALPHATAB_GRACE_ON_BEAT,
           }
           : undefined;
@@ -489,7 +497,8 @@ function readAlphaTabTrack(
             beat: beatNumber,
             ...(grace ? { grace } : {}),
           };
-          addNoteEffects(importedNote, effects, startTick, endTick);
+          if (grace) addGraceEffects(importedNote, grace, effects);
+          else addNoteEffects(importedNote, effects, startTick, endTick);
           notes.push(importedNote);
           notesBySource.set(note, importedNote);
         });
@@ -501,7 +510,7 @@ function readAlphaTabTrack(
     const target = note.hammerPullDestination ?? note.slideTarget;
     const next = target ? notesBySource.get(target) : undefined;
     if (next && next !== importedNote && next.string === importedNote.string) {
-      next.reachedFrom = { fret: importedNote.fret, isSlide: note.slideTarget === target };
+      next.reachedFrom = { fret: importedNote.fret, by: note.slideTarget === target ? 'slide' : 'hammer-pull' };
     }
   });
 
@@ -874,7 +883,7 @@ function readBeat(
         endTick: startTick,
         measure,
         beat,
-        grace: { offsetTicks: 0, ticks: grace.ticks, isOnBeat: false },
+        grace: { offsetTicks: 0, isOnBeat: false, ...grace.stored },
       };
       addNoteEffects(graceNote, { bend: [], leadsTo: grace.leadsTo }, startTick, startTick);
       hasGraceNotes = true;
@@ -956,7 +965,7 @@ function readChord(reader: BinaryReader, extension: GuitarProExtension): void {
 interface LegacyGrace {
   fret: number;
   leadsTo: GpNoteEffects['leadsTo'];
-  ticks: number;
+  stored: StoredGrace;
 }
 
 interface LegacyNoteEffects extends GpNoteEffects {
@@ -1038,9 +1047,9 @@ function readNoteEffects(reader: BinaryReader, extension: GuitarProExtension, fr
 function readGrace(reader: BinaryReader): LegacyGrace {
   const fret = reader.readByte();
   reader.readByte(); // loudness
-  const leadsTo = LEGACY_GRACE_LEADS[reader.readByte()];
-  const ticks = getGraceTicks(reader.readUnsignedByte());
-  return { fret: fret >= 0 && fret < 100 ? fret : DEAD_NOTE_FRET, leadsTo, ticks };
+  const transition = reader.readUnsignedByte();
+  const stored = getStoredGrace(transition, reader.readUnsignedByte());
+  return { fret: fret >= 0 && fret < 100 ? fret : DEAD_NOTE_FRET, leadsTo: LEGACY_GRACE_LEADS[transition], stored };
 }
 
 function readBendLikeEffect(reader: BinaryReader): GpNoteEffects['bend'] {
@@ -1142,7 +1151,7 @@ function renderTab(
     // Tremolo bar marks are printed above the strings and must not run into each other.
     const markLength = techniques.find(({ type }) => type === 'tremolo-bar')?.symbol.length ?? 0;
     // Grace notes stand close to their main note, as in 5h7.
-    const width = Math.max(note.grace ? 0 : MIN_NOTE_COLUMNS, fretText.length + suffix.length + 1, markLength + 1);
+    const width = Math.max(note.grace && !note.grace.isHeld ? 0 : MIN_NOTE_COLUMNS, fretText.length + suffix.length + 1, markLength + 1);
     widths.set(note.startTick, Math.max(widths.get(note.startTick) ?? 0, width));
     widthsByMeasure.set(note.measure, widths);
   });

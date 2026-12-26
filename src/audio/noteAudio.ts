@@ -175,6 +175,11 @@ function findHarmonic(techniques: TabTechnique[] | undefined): TabTechnique | un
   return techniques?.find((technique) => technique.type.endsWith('-harmonic'));
 }
 
+/** A grace note was bent up to this note, so the string is already ringing at its pitch. */
+function isBentInto(technique: TabTechnique): boolean {
+  return technique.type === 'bend' && technique.fromFret !== undefined;
+}
+
 /**
  * Semitones a harmonic sounds above its written fret. Guitar Pro files say how far. ASCII tabs
  * do not: there fret 12 rings an octave above the open string (no shift), fret 7 an octave and
@@ -228,10 +233,11 @@ export function buildSyntheticPluckVoiceMessage(
   const isLegato = techniques.some((technique) =>
     technique.type === 'hammer-on' ||
     technique.type === 'pull-off' ||
-    technique.type === 'tapping',
+    technique.type === 'tapping' ||
+    isBentInto(technique),
   );
   const isVibrato = techniques.some((technique) => technique.type === 'vibrato');
-  const bendTechnique = techniques.find((technique) => technique.type === 'bend');
+  const bendTechnique = techniques.find((technique) => technique.type === 'bend' && !isBentInto(technique));
   const slideTechnique = techniques.find((technique) =>
     technique.type === 'slide-up' || technique.type === 'slide-down',
   );

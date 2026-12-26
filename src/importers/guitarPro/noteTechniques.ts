@@ -60,8 +60,10 @@ export interface GpNote {
   isTapped?: boolean;
   trill?: GpTrill;
   grace?: GpGrace;
-  /** The note this one is hammered, pulled, or slid from. */
-  reachedFrom?: { fret: number; isSlide: boolean };
+  /** The fret of the main note that this grace note is bent up to. */
+  bendsInto?: number;
+  /** The note this one is hammered, pulled, slid, or bent from. */
+  reachedFrom?: { fret: number; by: 'slide' | 'hammer-pull' | 'bend' };
 }
 
 export const NO_NOTE_EFFECTS: GpNoteEffects = { bend: [] };
@@ -120,7 +122,7 @@ export function linkNextNotes(notes: GpNote[]): void {
   notes.forEach((note) => {
     const previous = lastByString.get(note.string);
     if (previous?.leadsTo && note.measure - previous.measure <= MAX_BARS_TO_NEXT_NOTE) {
-      note.reachedFrom = { fret: previous.fret, isSlide: previous.leadsTo === 'slide' };
+      note.reachedFrom = { fret: previous.fret, by: previous.leadsTo };
     }
     lastByString.set(note.string, note);
   });
@@ -175,6 +177,12 @@ export function getNoteTechniques(note: GpNote): NoteTechniques {
     if (last < highest) suffix += `r${formatBendFret(note.fret + last)}`;
   }
 
+  // The main note after it shows the target, as in 5b7.
+  if (note.bendsInto !== undefined) {
+    techniques.push({ type: 'bend', symbol: 'b', targetFret: note.bendsInto });
+    pitchCurve ??= [[0, 0], [1, note.bendsInto - note.fret]];
+  }
+
   if (note.trill && note.trill.fret !== note.fret) {
     const { fret, noteTicks } = note.trill;
     techniques.push({ type: 'trill', symbol: 'tr', targetFret: fret });
@@ -218,7 +226,8 @@ function getArrival(note: GpNote): TabTechnique | null {
   const from = note.reachedFrom;
   if (from && from.fret >= 0 && from.fret !== note.fret) {
     const isUp = note.fret > from.fret;
-    if (from.isSlide) return { ...getSlide(isUp), fromFret: from.fret };
+    if (from.by === 'bend') return { type: 'bend', symbol: 'b', fromFret: from.fret };
+    if (from.by === 'slide') return { ...getSlide(isUp), fromFret: from.fret };
     // The picking hand taps the note, so the fretting hand does not hammer or pull it.
     if (note.isTapped) return null;
     return isUp

@@ -1,5 +1,6 @@
 import * as alphaTab from '@coderline/alphatab';
 import { describe, expect, it } from 'vitest';
+import { getTechniqueHints } from '../../utils/tabTechniques';
 import { BinaryReader } from './binaryReader';
 import {
   detectGuitarProVersion,
@@ -551,6 +552,54 @@ describe('guitarProImporter', () => {
         for (const [version, fileName] of [['gp3', 'a.gp3'], ['gp4', 'a.gp4'], ['gp4', 'a.gp5']] as const) {
           expect(getTimes(await parseBeats(version, beats, fileName))).toEqual([[3, 0, startMs], [5, startMs, 500], [7, 500, 1000]]);
         }
+      });
+
+      it.each(['bend.gp3', 'bend.gp4', 'bend.gp5'])('bends a grace note into its main note in %s', async (fileName) => {
+        const version = fileName === 'bend.gp3' ? 'gp3' : 'gp4';
+        const tab = await parseBeats(version, single({ fret: 3 }, { fret: 7, grace: [5, 2, 3] }), fileName);
+        expect(topLine(tab)).toBe('e|---3---5b7---|');
+        expect(getTimes(tab)).toEqual([[3, 0, 375], [5, 375, 500], [7, 500, 1000]]);
+        const [, grace, main] = tab.tracks[0].notes;
+        expect(grace.pitchCurve).toEqual([[0, 0], [1, 2]]);
+        expect(getTechniqueHints([grace])).toEqual(['Bend toward 7', 'Grace note']);
+        expect(main.pitchCurve).toBeUndefined();
+        expect(getTechniqueHints([main])).toEqual(['Bend from 5']);
+      });
+
+      it.each([
+        { name: 'a lower fret', fret: 5, line: 'e|---7-5---|' },
+        { name: 'the same fret', fret: 7, line: 'e|---7-7---|' },
+      ])('plays a grace note that bends into $name without the bend', async ({ fret, line }) => {
+        for (const fileName of ['down.gp4', 'down.gp5']) {
+          const tab = await parseBeats('gp4', single({ fret, grace: [7, 2] }), fileName);
+          expect(topLine(tab)).toBe(line);
+          expect(tab.tracks[0].notes.map(({ pitchCurve }) => pitchCurve)).toEqual([undefined, undefined]);
+          expect(tab.tracks[0].notes[1].techniques).toBeUndefined();
+        }
+      });
+
+      it('bends only the grace notes of a chord that are marked', async () => {
+        const beats: SyntheticGpBeatSpec[] = [
+          { notes: [{ string: 1, fret: 3 }] },
+          { notes: [{ string: 1, fret: 7, grace: [5, 2] }, { string: 2, fret: 8, grace: [6, 0] }] },
+        ];
+        for (const fileName of ['chord.gp4', 'chord.gp5']) {
+          const { notes } = (await parseBeats('gp4', beats, fileName)).tracks[0];
+          expect(notes.map((note) => note.techniques?.map(({ type }) => type))).toEqual([
+            undefined, ['bend', 'grace-note'], ['grace-note'], ['bend'], undefined,
+          ]);
+        }
+      });
+
+      it.each([
+        { name: 'before the beat', tex: '5.1{b (0 4)}.32{gr} 7.1.4', line: 'e|---3---5b7-7---|', curve: [[0, 0], [1, 2]] },
+        { name: 'on the beat', tex: '5.1{b (0 4)}.32{gr ob} 7.1.4', line: 'e|---3---5b7-7---|', curve: [[0, 0], [1, 2]] },
+        { name: 'held into the main note', tex: '5.1{b (0 4)}.32{gr} -.1.4', line: 'e|---3---5b7-|', curve: [[0, 0], [0.111, 2]] },
+        { name: 'held on the beat and released', tex: '5.1{b (0 4)}.32{gr ob} -.1{b (4 4 0)}.4', line: 'e|---3---5b7r5-|', curve: [[0, 0], [0.125, 2], [0.125, 2], [1, 0]] },
+      ])('keeps a bend written on a newer grace note $name', async ({ tex, line, curve }) => {
+        const tab = await parseTex(`3.1.4 ${tex}`);
+        expect(topLine(tab)).toBe(line);
+        expect(tab.tracks[0].notes[1].pitchCurve).toEqual(curve);
       });
 
       it('starts grace notes on a chord together with the longest one', async () => {
