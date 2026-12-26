@@ -14,9 +14,13 @@ import { getLegacyAlternateEndings, getPlayedBars, NO_BAR_MARKS, type GpBarMarks
 import { BinaryReader } from './binaryReader';
 import {
   addNoteEffects,
+  getHarmonicInterval,
+  getNaturalHarmonic,
   getNoteTechniques,
   linkNextNotes,
   NO_NOTE_EFFECTS,
+  type GpHarmonic,
+  type GpHarmonicType,
   type GpNote,
   type GpNoteEffects,
 } from './noteTechniques';
@@ -95,6 +99,25 @@ const LEGACY_SLIDES_OUT: Record<number, SlideDirection | undefined> = { 3: 'down
 // The same slides as alphaTab numbers them in SlideInType and SlideOutType.
 const SLIDES_IN: Record<number, SlideDirection | undefined> = { 1: 'up', 2: 'down' };
 const SLIDES_OUT: Record<number, SlideDirection | undefined> = { 3: 'up', 4: 'down' };
+// Harmonic codes used by GP4 files, with the distance from the fretted to the touched fret.
+// 1 is a natural harmonic.
+const LEGACY_HARMONICS: Record<number, { type: GpHarmonicType; touchedFret: number } | undefined> = {
+  3: { type: 'tap-harmonic', touchedFret: 12 },
+  4: { type: 'pinch-harmonic', touchedFret: 12 },
+  5: { type: 'semi-harmonic', touchedFret: 12 },
+  15: { type: 'artificial-harmonic', touchedFret: 5 },
+  17: { type: 'artificial-harmonic', touchedFret: 7 },
+  22: { type: 'artificial-harmonic', touchedFret: 12 },
+};
+// alphaTab's HarmonicType.
+const HARMONICS: Record<number, GpHarmonicType | undefined> = {
+  1: 'natural-harmonic',
+  2: 'artificial-harmonic',
+  3: 'pinch-harmonic',
+  4: 'tap-harmonic',
+  5: 'semi-harmonic',
+  6: 'feedback-harmonic',
+};
 
 export function isSupportedGuitarProFile(fileName: string): boolean {
   const extension = fileName.split('.').pop()?.toLowerCase() ?? '';
@@ -301,6 +324,7 @@ interface AlphaTabVoice {
 interface AlphaTabBeat {
   absolutePlaybackStart: number;
   playbackDuration: number;
+  vibrato: number;
   notes: AlphaTabNote[];
 }
 
@@ -316,6 +340,12 @@ interface AlphaTabNote {
   slideInType: number;
   slideOutType: number;
   slideTarget: AlphaTabNote | null;
+  vibrato: number;
+  harmonicType: number;
+  /** 0 when alphaTab does not know how the harmonic sounds. */
+  harmonicPitch: number;
+  realValue: number;
+  realValueWithoutHarmonic: number;
 }
 
 function readAlphaTabSong(score: AlphaTabScore, tempo: number): GpSong {
@@ -388,7 +418,7 @@ function readAlphaTabTrack(track: AlphaTabTrack, warnings: string[]): GpTrack {
           const tiedNote = note.isTieDestination && note.tieOrigin
             ? notesBySource.get(note.tieOrigin)
             : undefined;
-          const effects = readAlphaTabNoteEffects(note);
+          const effects = readAlphaTabNoteEffects(note, beat);
           if (tiedNote) {
             tiedNote.endTick = Math.max(tiedNote.endTick, endTick);
             addNoteEffects(tiedNote, effects, beat.absolutePlaybackStart, endTick);
@@ -435,13 +465,19 @@ function readAlphaTabTrack(track: AlphaTabTrack, warnings: string[]): GpTrack {
   };
 }
 
-function readAlphaTabNoteEffects(note: AlphaTabNote): GpNoteEffects {
+function readAlphaTabNoteEffects(note: AlphaTabNote, beat: AlphaTabBeat): GpNoteEffects {
+  const harmonicType = HARMONICS[note.harmonicType];
   return {
     bend: note.hasBend
       ? (note.bendPoints ?? []).map(({ offset, value }) => ({ position: offset / 60, semitones: value / 2 }))
       : [],
     slideIn: SLIDES_IN[note.slideInType],
     slideOut: SLIDES_OUT[note.slideOutType],
+    hasVibrato: note.vibrato !== 0 || beat.vibrato !== 0,
+    harmonic: harmonicType && {
+      type: harmonicType,
+      semitones: note.harmonicPitch === 0 ? 0 : note.realValue - note.realValueWithoutHarmonic,
+    },
   };
 }
 
@@ -732,7 +768,7 @@ function readBeat(
   }
 
   if ((flags & 0x04) !== 0) reader.readStringByteSizeOfInteger();
-  if ((flags & 0x08) !== 0) readBeatEffects(reader, extension);
+  const beatEffects = (flags & 0x08) !== 0 ? readBeatEffects(reader, extension) : null;
   if ((flags & 0x10) !== 0) {
     const bpm = readMixChange(reader, extension);
     if (bpm > 0) tempoChanges.push({ tick: startTick, bpm });
@@ -743,9 +779,14 @@ function readBeat(
     const fileStringNumber = 6 - bit + 1;
     if ((stringFlags & (1 << bit)) === 0 || fileStringNumber > track.tuningValues.length) continue;
 
-    const { fret, isTied, effects } = readNote(reader, extension);
+    const { fret, isTied, effects: noteEffects } = readNote(reader, extension);
     if (track.tuningValues.length !== 6) continue;
 
+    const effects: GpNoteEffects = {
+      ...noteEffects,
+      hasVibrato: noteEffects.hasVibrato || beatEffects?.hasVibrato,
+      harmonic: noteEffects.harmonic ?? beatEffects?.getHarmonic?.(fret),
+    };
     const string = fileStringNumber as StringNumber;
     const endTick = startTick + durationTicks;
     if (isTied) {
@@ -787,7 +828,7 @@ function readNote(
   if ((flags & 0x10) !== 0) reader.readByte();
   const fret = (flags & 0x20) !== 0 ? reader.readByte() : 0;
   if ((flags & 0x80) !== 0) reader.skip(2);
-  const effects = (flags & 0x08) !== 0 ? readNoteEffects(reader, extension) : NO_NOTE_EFFECTS;
+  const effects = (flags & 0x08) !== 0 ? readNoteEffects(reader, extension, fret) : NO_NOTE_EFFECTS;
 
   if (noteType === 0x03) return { fret: DEAD_NOTE_FRET, isTied: false, effects };
   return { fret: fret >= 0 && fret < 100 ? fret : 0, isTied: noteType === 0x02, effects };
@@ -817,7 +858,13 @@ function readChord(reader: BinaryReader, extension: GuitarProExtension): void {
   }
 }
 
-function readBeatEffects(reader: BinaryReader, extension: GuitarProExtension): void {
+interface BeatEffects {
+  hasVibrato: boolean;
+  /** GP3 marks harmonics on the whole beat. */
+  getHarmonic?: (fret: number) => GpHarmonic;
+}
+
+function readBeatEffects(reader: BinaryReader, extension: GuitarProExtension): BeatEffects {
   const flags1 = reader.readUnsignedByte();
   if (extension === 'gp3') {
     if ((flags1 & 0x20) !== 0) {
@@ -825,7 +872,13 @@ function readBeatEffects(reader: BinaryReader, extension: GuitarProExtension): v
       reader.readInt();
     }
     if ((flags1 & 0x40) !== 0) reader.skip(2);
-    return;
+    return {
+      hasVibrato: (flags1 & 0x03) !== 0,
+      getHarmonic: (flags1 & 0x04) !== 0
+        ? getNaturalHarmonic
+        // The file does not say where the string is touched. An octave up is the usual place.
+        : (flags1 & 0x08) !== 0 ? () => getFrettedHarmonic('artificial-harmonic', 12) : undefined,
+    };
   }
 
   const flags2 = reader.readUnsignedByte();
@@ -833,16 +886,27 @@ function readBeatEffects(reader: BinaryReader, extension: GuitarProExtension): v
   if ((flags2 & 0x04) !== 0) readBendLikeEffect(reader);
   if ((flags1 & 0x40) !== 0) reader.skip(2);
   if ((flags2 & 0x02) !== 0) reader.readByte();
+  return { hasVibrato: (flags1 & 0x02) !== 0 };
 }
 
-function readNoteEffects(reader: BinaryReader, extension: GuitarProExtension): GpNoteEffects {
+function getFrettedHarmonic(type: GpHarmonicType, touchedFret: number): GpHarmonic {
+  return { type, semitones: getHarmonicInterval(touchedFret) };
+}
+
+function readLegacyHarmonic(code: number, fret: number): GpHarmonic | undefined {
+  if (code === 1) return getNaturalHarmonic(fret);
+  const harmonic = LEGACY_HARMONICS[code];
+  return harmonic && getFrettedHarmonic(harmonic.type, harmonic.touchedFret);
+}
+
+function readNoteEffects(reader: BinaryReader, extension: GuitarProExtension, fret: number): GpNoteEffects {
   const flags1 = reader.readUnsignedByte();
   const flags2 = extension === 'gp4' ? reader.readUnsignedByte() : 0;
   const bend = (flags1 & 0x01) !== 0 ? readBendLikeEffect(reader) : [];
   if ((flags1 & 0x10) !== 0) reader.skip(4);
   if ((flags2 & 0x04) !== 0) reader.readUnsignedByte();
   const slide = (flags2 & 0x08) !== 0 ? reader.readByte() : 0;
-  if ((flags2 & 0x10) !== 0) reader.readByte();
+  const harmonicCode = (flags2 & 0x10) !== 0 ? reader.readByte() : 0;
   if ((flags2 & 0x20) !== 0) reader.skip(2);
 
   const hasGp3Slide = extension === 'gp3' && (flags1 & 0x04) !== 0;
@@ -853,6 +917,8 @@ function readNoteEffects(reader: BinaryReader, extension: GuitarProExtension): G
     leadsTo: hasGp3Slide || slide === 1 || slide === 2
       ? 'slide'
       : (flags1 & 0x02) !== 0 ? 'hammer-pull' : undefined,
+    hasVibrato: (flags2 & 0x40) !== 0,
+    harmonic: readLegacyHarmonic(harmonicCode, fret),
   };
 }
 
@@ -930,12 +996,14 @@ function renderTab(
     const durationMs = Math.max(MIN_NOTE_DURATION_MS, tickToMs(note.endTick, tempoMap) - startMs);
     const isDead = note.fret === DEAD_NOTE_FRET;
     const played = isDead
-      ? { techniques: [{ type: 'mute' as const, symbol: 'x' }], prefix: '', suffix: '' }
+      ? { techniques: [{ type: 'mute' as const, symbol: 'x' }], prefix: '', suffix: '', lead: 0 }
       : getNoteTechniques(note);
     return { note, startMs, durationMs, fretText: isDead ? 'x' : String(note.fret), ...played };
   });
+  const leadByStart = new Map<number, number>();
   const widthsByMeasure = new Map<number, Map<number, number>>();
-  playedNotes.forEach(({ note, fretText, suffix }) => {
+  playedNotes.forEach(({ note, fretText, suffix, lead }) => {
+    leadByStart.set(note.startTick, Math.max(leadByStart.get(note.startTick) ?? 0, lead));
     const widths = widthsByMeasure.get(note.measure) ?? new Map<number, number>();
     const width = Math.max(MIN_NOTE_COLUMNS, fretText.length + suffix.length + 1);
     widths.set(note.startTick, Math.max(widths.get(note.startTick) ?? 0, width));
@@ -950,6 +1018,7 @@ function renderTab(
     if (bars[measure - 1].isRepeatStart) repeatColumns.push(column);
     column += MEASURE_LEAD_COLUMNS;
     widthsByMeasure.get(measure)?.forEach((width, startTick) => {
+      column += leadByStart.get(startTick) ?? 0;
       columnsByStart.set(startTick, column);
       column += width;
     });

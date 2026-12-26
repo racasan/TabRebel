@@ -50,7 +50,7 @@ export function playGuitarNotePreview(
 export function useGuitarAudio(
   playback: Pick<
     PlaybackEngineState,
-    'activeNotes' | 'isPlaying' | 'subscribeToStepStart'
+    'activeNotes' | 'isPlaying' | 'steps' | 'subscribeToStepStart'
   >,
   soundEnabled: boolean,
   volume: number,
@@ -84,6 +84,12 @@ export function useGuitarAudio(
       void initializeFreePatsPlayer();
     }
   }, [tone]);
+
+  // Until its worklet has loaded, the engine plays notes without bends, slides, or vibrato.
+  const hasNotes = playback.steps.length > 0;
+  useEffect(() => {
+    if (soundEnabled && hasNotes && tone === 'synthetic-pluck') engineRef.current?.prepare();
+  }, [hasNotes, soundEnabled, tone]);
 
   useEffect(() => playback.subscribeToStepStart(({ notes }) => {
     if (!soundEnabledRef.current) return;

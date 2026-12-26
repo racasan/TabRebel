@@ -11,9 +11,9 @@
 Grab the latest pre-built Windows release from the **[GitHub Releases page](https://github.com/racasan/TabRebel/releases/latest)**:
 
 - **`TabRebel-Setup.exe`** — Standard Windows installer.
-- **`TabRebel-v0.1.3-win32-x64-portable.zip`** — Portable build (unzip and run `TabRebel.exe`, no installation needed).
+- **`TabRebel-v0.1.4-win32-x64-portable.zip`** — Portable build (unzip and run `TabRebel.exe`, no installation needed).
 
-> **Updating?** Import your Guitar Pro files again and press **Save to library** to get their repeats, bends, slides, and hammer-ons. Coming from v0.1.0, export a library backup first and read the [v0.1.1 notes](CHANGELOG.md#011---2026-12-26): v0.1.0 cannot correctly read a library that a newer version has saved.
+> **Updating?** Import your Guitar Pro files again and press **Save to library** to get their repeats, bends, slides, hammer-ons, vibrato, and harmonics. Coming from v0.1.0, export a library backup first and read the [v0.1.1 notes](CHANGELOG.md#011---2026-12-26): v0.1.0 cannot correctly read a library that a newer version has saved.
 
 > **Windows SmartScreen note:** Pre-built Windows releases of TabRebel are currently unsigned. On first launch, Windows Defender SmartScreen may display *"Windows protected your PC"*. Click **More info → Run anyway** to start the app, or build directly from source below.
 
@@ -36,7 +36,7 @@ Grab the latest pre-built Windows release from the **[GitHub Releases page](http
   - Supports six-string ASCII tabs (`.txt`, `.tab`, `.text`) including alternate and open tunings.
   - Supports Guitar Pro files (`.gp3`, `.gp4`, `.gp5`, `.gpx`, `.gp`) with multi-track selection when a file contains multiple compatible six-string guitar parts.
   - Reads Guitar Pro rests, ties, muted notes, tempo and time-signature changes, and capo.
-  - Reads Guitar Pro bends (with releases), slides, hammer-ons, and pull-offs, and writes them in the tab, as in `5h7`, `7/9`, and `7b9r7`. Vibrato, harmonics, palm muting, and other techniques are not imported yet.
+  - Reads Guitar Pro bends (with releases), slides, hammer-ons, pull-offs, vibrato, and harmonics, and writes them in the tab, as in `5h7`, `7/9`, `7b9r7`, and `7~`. Natural harmonics are written `<12>`, and artificial, pinch, tap, semi, and feedback harmonics `[5]`. Palm muting, tapping, trills, and other techniques are not imported yet.
   - Practice playback follows Guitar Pro repeats, first and second endings, and jumps such as D.C. al Fine. Repeats in ASCII tabs still play once.
   - Supports Windows **"Open With"** and opening tab files directly from Explorer or the command line.
   - Rejects invalid files safely without replacing your currently loaded tab.
@@ -53,8 +53,8 @@ Grab the latest pre-built Windows release from the **[GitHub Releases page](http
   - Fixed-size six-string neck with **Player** and **Audience** views and automatic `0–12` / `13–24` fret paging.
   - Compact **B / G / T** (Both / Guitar Neck / Tab) view switcher in Play Control on desktop.
 - **Technique-Aware Playback, Audio & Metronome**
-  - Low-latency polyphonic **Synthetic Pluck** AudioWorklet with expressive synthesis for **bends**, **slides**, **hammer-ons / pull-offs**, **vibrato**, **natural harmonics**, and **ghost notes** written in ASCII tabs, and for bends, slides, hammer-ons, and pull-offs from Guitar Pro files.
-  - Optional bundled CC0 **FreePats Clean Electric** guitar SoundFont. It follows bends and slides, plays hammer-ons and pull-offs as picked notes, and has no vibrato.
+  - Low-latency polyphonic **Synthetic Pluck** AudioWorklet with expressive synthesis for **bends**, **slides**, **hammer-ons / pull-offs**, **vibrato**, **natural harmonics**, and **ghost notes** written in ASCII tabs, and for bends, slides, hammer-ons, pull-offs, vibrato, and all harmonics from Guitar Pro files.
+  - Optional bundled CC0 **FreePats Clean Electric** guitar SoundFont. It follows bends, slides, vibrato, and harmonics, and plays hammer-ons and pull-offs as picked notes.
   - Independent Web Audio metronome with count-in bars and phase-preserving mute/unmute. It follows Guitar Pro time signatures and tempo changes.
   - Tempo adjustment (`-1`, `+1`, `1/2`, `1/4`, reset) with live playback scaling.
 - **Tiny Loops, Named Loops & Speed Ramp**

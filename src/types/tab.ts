@@ -18,6 +18,11 @@ export type TabTechniqueType =
   | 'ghost-note'
   | 'vibrato'
   | 'natural-harmonic'
+  | 'artificial-harmonic'
+  | 'pinch-harmonic'
+  | 'tap-harmonic'
+  | 'semi-harmonic'
+  | 'feedback-harmonic'
   | 'tapping';
 
 export interface TabTechnique {
@@ -25,6 +30,8 @@ export interface TabTechnique {
   symbol: string;
   fromFret?: number;
   targetFret?: number;
+  /** How far above its written fret a harmonic sounds, when the source file has it. */
+  semitones?: number;
 }
 
 /** A pitch reached during a note: position from 0 (start) to 1 (end), and semitones above the fret. */

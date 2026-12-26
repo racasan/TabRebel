@@ -245,7 +245,9 @@ function isPitchCurve(value: unknown): value is TabPitchPoint[] {
 }
 
 function isTechnique(value: UnknownRecord): boolean {
-  return typeof value.type === 'string' && typeof value.symbol === 'string';
+  return typeof value.type === 'string'
+    && typeof value.symbol === 'string'
+    && (value.semitones === undefined || isFiniteNumber(value.semitones));
 }
 
 function isBlock(value: UnknownRecord): boolean {

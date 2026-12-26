@@ -10,11 +10,17 @@ export interface SyntheticGpNoteSpec {
   hammerPull?: boolean;
   /** Slide code as stored in GP4 files. GP3 files can only mark a slide to the next note. */
   slide?: number;
+  /** Stored on the whole beat in GP3 files, and on the note in GP4 files. */
+  vibrato?: boolean;
+  /** Harmonic code as stored in GP4 files. GP3 files only tell 1 (natural) from the rest (artificial). */
+  harmonic?: number;
 }
 
 export interface SyntheticGpBeatSpec {
   durationByte?: number;
   tempoChange?: number;
+  /** Vibrato over the whole beat, made with the tremolo bar. */
+  barVibrato?: boolean;
   notes: SyntheticGpNoteSpec[];
 }
 
@@ -189,8 +195,16 @@ export function buildSyntheticGuitarProBinary(spec: SyntheticGpSongSpec): ArrayB
       const beats = track.measures[measureIndex] ?? [{ notes: [] }];
       writer.writeInt(beats.length);
       for (const beat of beats) {
-        writer.writeUnsignedByte(beat.tempoChange ? 0x10 : 0); // beat flags
+        const beatNote = spec.version === 'gp3' ? beat.notes[0] : undefined;
+        const beatEffects = (beatNote?.vibrato ? 0x01 : 0)
+          | (beat.barVibrato ? 0x02 : 0)
+          | (beatNote?.harmonic === 1 ? 0x04 : beatNote?.harmonic ? 0x08 : 0);
+        writer.writeUnsignedByte((beat.tempoChange ? 0x10 : 0) | (beatEffects ? 0x08 : 0)); // beat flags
         writer.writeByte(beat.durationByte ?? 0); // quarter note default
+        if (beatEffects) {
+          writer.writeUnsignedByte(beatEffects);
+          if (spec.version === 'gp4') writer.writeUnsignedByte(0);
+        }
         if (beat.tempoChange) {
           for (let value = 0; value < 7; value += 1) writer.writeByte(-1); // unchanged mix values
           writer.writeInt(beat.tempoChange);
@@ -210,7 +224,10 @@ export function buildSyntheticGuitarProBinary(spec: SyntheticGpSongSpec): ArrayB
         for (let bit = 6; bit >= 0; bit -= 1) {
           const note = notesByBit.get(bit);
           if (!note) continue;
-          const hasEffects = Boolean(note.bend || note.hammerPull || note.slide);
+          const hasEffects = Boolean(
+            note.bend || note.hammerPull || note.slide
+            || (spec.version === 'gp4' && (note.vibrato || note.harmonic)),
+          );
           writer.writeUnsignedByte(0x20 | (hasEffects ? 0x08 : 0)); // note type + fret present
           writer.writeUnsignedByte(note.dead ? 0x03 : note.tied ? 0x02 : 0x01);
           writer.writeByte(note.fret);
@@ -220,7 +237,9 @@ export function buildSyntheticGuitarProBinary(spec: SyntheticGpSongSpec): ArrayB
             | (note.hammerPull ? 0x02 : 0)
             | (note.slide && spec.version === 'gp3' ? 0x04 : 0),
           );
-          if (spec.version === 'gp4') writer.writeUnsignedByte(note.slide ? 0x08 : 0);
+          if (spec.version === 'gp4') {
+            writer.writeUnsignedByte((note.slide ? 0x08 : 0) | (note.harmonic ? 0x10 : 0) | (note.vibrato ? 0x40 : 0));
+          }
           if (note.bend) {
             writer.writeByte(1); // bend type
             writer.writeInt(100); // height
@@ -232,6 +251,7 @@ export function buildSyntheticGuitarProBinary(spec: SyntheticGpSongSpec): ArrayB
             });
           }
           if (note.slide && spec.version === 'gp4') writer.writeByte(note.slide);
+          if (note.harmonic && spec.version === 'gp4') writer.writeByte(note.harmonic);
         }
       }
     }

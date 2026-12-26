@@ -11,6 +11,11 @@ const TECHNIQUE_LABELS: Record<TabTechnique['type'], string> = {
   'ghost-note': 'Ghost note',
   vibrato: 'Vibrato',
   'natural-harmonic': 'Natural harmonic',
+  'artificial-harmonic': 'Artificial harmonic',
+  'pinch-harmonic': 'Pinch harmonic',
+  'tap-harmonic': 'Tap harmonic',
+  'semi-harmonic': 'Semi harmonic',
+  'feedback-harmonic': 'Feedback harmonic',
   tapping: 'Tapping',
 };
 

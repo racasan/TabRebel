@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.4 - 2026-12-26
+
+For Guitar Pro songs already in your library, import the file again and press **Save to library** to get their vibrato and harmonics.
+
+### Added
+
+- Guitar Pro vibrato and harmonics are imported and play at their real pitch. The tab shows vibrato as `7~`, natural harmonics as `<12>`, and artificial, pinch, tap, semi, and feedback harmonics as `[5]`.
+- The Clean Electric sound plays vibrato, from both ASCII tabs and Guitar Pro files.
+
+### Fixed
+
+- Clean Electric no longer goes silent on notes beyond its recorded range, such as frets 23 and 24 on the high E string, high harmonics, and strings tuned below B.
+- The first note after opening a song on Synthetic Pluck plays with its bend, slide, or vibrato, instead of as a plain note.
+
+### Known gaps
+
+- Slight and wide vibrato sound the same, and vibrato on a tied note covers the whole note.
+- GP3 files do not say where an artificial harmonic is touched. It plays an octave above its fret.
+- Clean Electric plays hammer-ons and pull-offs as picked notes.
+- Guitar Pro palm muting, tapping, trills, and tremolo bar dives are not imported.
+- Grace notes in GP3 and GP4 files are left out.
+- Repeats in ASCII tabs play once.
+
 ## 0.1.3 - 2026-12-26
 
 ### Added

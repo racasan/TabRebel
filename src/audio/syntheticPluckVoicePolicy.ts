@@ -13,6 +13,13 @@ export const NOTE_GLIDE_POLICY = {
   slideSeconds: 0.11,
 } as const;
 
+export const VIBRATO_POLICY = {
+  delaySeconds: 0.08,
+  depthRatio: 2 ** (0.25 / 12) - 1,
+  fadeInSeconds: 0.12,
+  rateHz: 5.5,
+} as const;
+
 // A guitar can sound six strings at once. Three complete overlapping chords
 // retain a natural tail while bounding the per-sample work on slower devices.
 export const MAX_SYNTHETIC_PLUCK_VOICES = 18;

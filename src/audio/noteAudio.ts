@@ -1,4 +1,4 @@
-import type { StringNumber, TabNoteEvent } from '../types/tab';
+import type { StringNumber, TabNoteEvent, TabTechnique } from '../types/tab';
 import { getOpenStringMidi } from './guitarTuning';
 import syntheticPluckWorkletUrl from './syntheticPluck.worklet.ts?worker&url';
 import type { SyntheticPluckVoiceMessage } from './syntheticPluck.worklet';
@@ -7,6 +7,7 @@ import {
   getSyntheticPluckTuning,
   NOTE_GLIDE_POLICY,
   SYNTHETIC_PLUCK_ENVELOPE_POLICY,
+  VIBRATO_POLICY,
 } from './syntheticPluckVoicePolicy';
 
 interface FrequencyInput {
@@ -159,12 +160,19 @@ function decibelsToGain(decibels: number): number {
   return 10 ** (decibels / 20);
 }
 
+function findHarmonic(techniques: TabTechnique[] | undefined): TabTechnique | undefined {
+  return techniques?.find((technique) => technique.type.endsWith('-harmonic'));
+}
+
 /**
- * Semitones a natural harmonic sounds above its fretted note. Fret 12 rings an octave above
- * the open string (no shift), fret 7 an octave and a fifth, and fret 5 two octaves.
+ * Semitones a harmonic sounds above its written fret. Guitar Pro files say how far. ASCII tabs
+ * do not: there fret 12 rings an octave above the open string (no shift), fret 7 an octave and
+ * a fifth, and fret 5 two octaves.
  */
-export function getNaturalHarmonicShift(note: Pick<TabNoteEvent, 'fret' | 'techniques'>): number {
-  if (!note.techniques?.some((technique) => technique.type === 'natural-harmonic')) return 0;
+export function getHarmonicShift(note: Pick<TabNoteEvent, 'fret' | 'techniques'>): number {
+  const harmonic = findHarmonic(note.techniques);
+  if (!harmonic) return 0;
+  if (harmonic.semitones !== undefined) return harmonic.semitones;
   if (note.fret === 5) return 19;
   return note.fret === 7 ? 12 : 0;
 }
@@ -195,7 +203,7 @@ export function buildSyntheticPluckVoiceMessage(
 ): SyntheticPluckVoiceMessage {
   const techniques = note.techniques ?? [];
   const isGhost = techniques.some((technique) => technique.type === 'ghost-note');
-  const isHarmonic = techniques.some((technique) => technique.type === 'natural-harmonic');
+  const isHarmonic = findHarmonic(techniques) !== undefined;
   const isLegato = techniques.some((technique) =>
     technique.type === 'hammer-on' ||
     technique.type === 'pull-off' ||
@@ -207,7 +215,8 @@ export function buildSyntheticPluckVoiceMessage(
     technique.type === 'slide-up' || technique.type === 'slide-down',
   );
 
-  const frequency = getNoteFrequency(note, tuningMidi, pitchShiftSemitones + getNaturalHarmonicShift(note));
+  const totalPitchShift = pitchShiftSemitones + getHarmonicShift(note);
+  const frequency = getNoteFrequency(note, tuningMidi, totalPitchShift);
 
   const durationSeconds = getNoteDurationSeconds(note);
   const pitchCurve = note.pitchCurve?.map(([position, semitones]) => ({
@@ -230,13 +239,13 @@ export function buildSyntheticPluckVoiceMessage(
       startFrequency = getNoteFrequency(
         { string: note.string, fret: slideTechnique.fromFret },
         tuningMidi,
-        pitchShiftSemitones,
+        totalPitchShift,
       );
     } else if (typeof slideTechnique.targetFret === 'number' && slideTechnique.targetFret !== note.fret) {
       targetFrequency = getNoteFrequency(
         { string: note.string, fret: slideTechnique.targetFret },
         tuningMidi,
-        pitchShiftSemitones,
+        totalPitchShift,
       );
     } else if (!pitchCurve) {
       const slideOffsetSemitones = slideTechnique.type === 'slide-up' ? -2 : 2;
@@ -262,10 +271,10 @@ export function buildSyntheticPluckVoiceMessage(
 
 /**
  * Semitones a voice sounds above or below its written pitch at a moment after its attack.
- * Follows the same bends and slides as the synthetic pluck worklet. Vibrato is left out.
+ * Follows the same bends, slides, and vibrato as the synthetic pluck worklet.
  */
 export function getVoicePitchOffset(voice: SyntheticPluckVoiceMessage, seconds: number): number {
-  const { durationSeconds, frequency, pitchCurve, startFrequency, targetFrequency } = voice;
+  const { durationSeconds, frequency, isVibrato, pitchCurve, startFrequency, targetFrequency } = voice;
 
   let ratio = 1;
   if (startFrequency !== undefined) {
@@ -285,6 +294,12 @@ export function getVoicePitchOffset(voice: SyntheticPluckVoiceMessage, seconds: 
     ratio *= to === from
       ? from.ratio
       : from.ratio + ((to.ratio - from.ratio) * (seconds - from.seconds)) / (to.seconds - from.seconds);
+  }
+
+  const vibratoSeconds = seconds - VIBRATO_POLICY.delaySeconds;
+  if (isVibrato && vibratoSeconds > 0) {
+    const fadeIn = Math.min(1, vibratoSeconds / VIBRATO_POLICY.fadeInSeconds);
+    ratio *= 1 + Math.sin(2 * Math.PI * VIBRATO_POLICY.rateHz * vibratoSeconds) * VIBRATO_POLICY.depthRatio * fadeIn;
   }
 
   return 12 * Math.log2(ratio);

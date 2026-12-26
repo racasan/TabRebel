@@ -6,6 +6,7 @@ import {
   NOTE_GLIDE_POLICY,
   selectSyntheticPluckVoiceSlot,
   SYNTHETIC_PLUCK_ENVELOPE_POLICY,
+  VIBRATO_POLICY,
 } from './syntheticPluckVoicePolicy';
 
 export interface SyntheticPluckPitchPoint {
@@ -88,9 +89,6 @@ const SILENCE_DECIBELS = -100;
 const PLUCK_DECAY = 0.992;
 const HARMONIC_DECAY = 0.996;
 const OUTPUT_GAIN = 0.8;
-const VIBRATO_DELAY_SECONDS = 0.08;
-const VIBRATO_RATE_HZ = 5.5;
-const VIBRATO_DEPTH_RATIO = 2 ** (0.25 / 12) - 1;
 
 function decibelsToGain(decibels: number): number {
   return 10 ** (decibels / 20);
@@ -154,7 +152,7 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
     this.releaseStepFactor = decibelsToGain(SILENCE_DECIBELS / this.releaseFrames);
     this.slideFramesDefault = Math.max(1, Math.round(NOTE_GLIDE_POLICY.slideSeconds * sampleRate));
     this.bendFramesDefault = Math.max(1, Math.round(NOTE_GLIDE_POLICY.bendSeconds * sampleRate));
-    this.vibratoStartFrameDefault = Math.max(1, Math.round(VIBRATO_DELAY_SECONDS * sampleRate));
+    this.vibratoStartFrameDefault = Math.max(1, Math.round(VIBRATO_POLICY.delaySeconds * sampleRate));
 
     const delayCapacity = getSyntheticPluckDelayCapacity(sampleRate);
     this.voices = Array.from({ length: MAX_SYNTHETIC_PLUCK_VOICES }, () => ({
@@ -401,8 +399,9 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
           }
           if (isVibrato && voiceFrame > vibratoStartFrame) {
             const vibSeconds = (voiceFrame - vibratoStartFrame) / sampleRate;
-            const vibRamp = Math.min(1, vibSeconds / 0.12);
-            instantFrequency *= 1 + Math.sin(2 * Math.PI * VIBRATO_RATE_HZ * vibSeconds) * VIBRATO_DEPTH_RATIO * vibRamp;
+            const vibRamp = Math.min(1, vibSeconds / VIBRATO_POLICY.fadeInSeconds);
+            instantFrequency *= 1
+              + Math.sin(2 * Math.PI * VIBRATO_POLICY.rateHz * vibSeconds) * VIBRATO_POLICY.depthRatio * vibRamp;
           }
 
           // Averaging with the previous sample adds half a sample to the loop.

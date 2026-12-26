@@ -383,11 +383,20 @@ describe('guitarProImporter', () => {
       { name: 'a bend released on a tied note', riff: [{ fret: 7, bend: fullBend }, { fret: 0, tied: true, bend: [[0, 100], [60, 0]] }], line: 'e|---7b9r7-|' },
       { name: 'a hammer-on that starts on a tied note', riff: [{ fret: 5 }, { fret: 0, tied: true, hammerPull: true }, { fret: 7 }], line: 'e|---5--h7---|' },
       { name: 'a mark that leads to the same fret', riff: [{ fret: 5, hammerPull: true }, { fret: 5 }], line: 'e|---5---5---|' },
+      { name: 'vibrato', riff: [{ fret: 7, vibrato: true }, { fret: 5 }], line: 'e|---7~--5---|' },
+      { name: 'vibrato at the top of a bend', riff: [{ fret: 7, bend: fullBend, vibrato: true }], line: 'e|---7b9~-|' },
+      { name: 'vibrato on a tied note', riff: [{ fret: 7 }, { fret: 0, tied: true, vibrato: true }], line: 'e|---7~--|' },
+      { name: 'natural harmonics', riff: [{ fret: 12, harmonic: 1 }, { fret: 7, harmonic: 1 }, { fret: 5 }], line: 'e|---<12>-<7>--5---|' },
+      { name: 'an artificial harmonic', riff: [{ fret: 12, harmonic: 22 }], line: 'e|---[12]-|' },
+      { name: 'a slide to a bent harmonic with vibrato', riff: [{ fret: 5, slide: 1 }, { fret: 12, harmonic: 22, bend: fullBend, vibrato: true }], line: 'e|---5--/[12]b14~-|' },
+      { name: 'a muted note with a harmonic mark', riff: [{ fret: 0, dead: true, harmonic: 1, vibrato: true }, { fret: 5 }], line: 'e|---x---5---|' },
       { name: 'a mark that leads to a muted note', riff: [{ fret: 5, hammerPull: true }, { fret: 0, dead: true }], line: 'e|---5---x---|' },
     ];
     const gp4Only: typeof shared = [
       { name: 'a legato slide', riff: [{ fret: 5, slide: 2 }, { fret: 7 }], line: 'e|---5--/7---|' },
       { name: 'slides out', riff: [{ fret: 9, slide: 3 }, { fret: 9, slide: 4 }], line: 'e|---9\\--9/--|' },
+      { name: 'pinch, tap, and semi harmonics', riff: [{ fret: 5, harmonic: 4 }, { fret: 5, harmonic: 3 }, { fret: 5, harmonic: 5 }], line: 'e|---[5]--[5]--[5]--|' },
+      { name: 'artificial harmonics touched 5 and 7 frets up', riff: [{ fret: 3, harmonic: 15 }, { fret: 3, harmonic: 17 }], line: 'e|---[3]--[3]--|' },
       { name: 'slides in', riff: [{ fret: 9, slide: -1 }, { fret: 9, slide: -2 }], line: 'e|--/9--\\9---|' },
     ];
 
@@ -427,9 +436,38 @@ describe('guitarProImporter', () => {
       expect(slide.pitchCurve).toEqual([[0.75, 0], [1, -3]]);
     });
 
+    it.each(['gp3', 'gp4'] as const)('pitches natural harmonics on every fret of a %s file like alphaTab', async (version) => {
+      const buffer = buildRiff(version, Array.from({ length: 24 }, (_, index) => ({ fret: index + 1, harmonic: 1 })));
+      const { notes } = (await parseGuitarProTab(buffer, `naturals.${version}`)).tracks[0];
+      const reference = (await parseGuitarProTab(buffer, 'naturals.gp5')).tracks[0].notes;
+      expect(notes).toEqual(reference);
+      const sounding = [5, 7, 12, 19].map((fret) => fret + (notes[fret - 1].techniques?.[0].semitones ?? 0));
+      expect(sounding).toEqual([24, 19, 12, 19]);
+    });
+
+    it('plays GP3 artificial harmonics an octave up, whatever their fret', async () => {
+      const tab = await parseGuitarProTab(buildRiff('gp3', [{ fret: 3, harmonic: 22 }]), 'artificial.gp3');
+      expect(tab.tracks[0].notes[0].techniques).toEqual([{ type: 'artificial-harmonic', symbol: '[]', semitones: 12 }]);
+    });
+
+    it.each(['gp3', 'gp4'] as const)('reads tremolo bar vibrato for every note of a %s beat', async (version) => {
+      const buffer = buildSyntheticGuitarProBinary({
+        version,
+        title: 'Bar vibrato',
+        tracks: [{
+          name: 'Guitar',
+          program: 27,
+          measures: [[{ barVibrato: true, notes: [{ string: 1, fret: 5 }, { string: 2, fret: 5 }] }, { notes: [{ string: 1, fret: 7 }] }]],
+        }],
+      });
+      const tab = await parseGuitarProTab(buffer, `bar.${version}`);
+      expect(tab.tracks[0].notes.map((note) => note.techniques?.map(({ type }) => type))).toEqual([['vibrato'], ['vibrato'], undefined]);
+      expect(tab.tracks[0].notes).toEqual((await parseGuitarProTab(buffer, 'bar.gp5')).tracks[0].notes);
+    });
+
     it('points the highlight at the fret, not at its symbols', async () => {
       const tab = await parseGuitarProTab(
-        buildRiff('gp4', [{ fret: 12, bend: fullBend, slide: 1 }, { fret: 15, hammerPull: true }, { fret: 12 }]),
+        buildRiff('gp4', [{ fret: 12, bend: fullBend, slide: 1 }, { fret: 15, harmonic: 4, hammerPull: true }, { fret: 12, harmonic: 1 }]),
         'columns.gp4',
       );
       tab.tracks[0].notes.forEach((note) => {
@@ -443,6 +481,21 @@ describe('guitarProImporter', () => {
       expect(topLine(tab)).toBe('e|---5--h7--/9b11-12--|---5--/7---9\\-/9---|');
       expect(tab.tracks[0].notes[1].techniques).toEqual([{ type: 'hammer-on', symbol: 'h', fromFret: 5 }]);
       expect(tab.tracks[0].notes[2].pitchCurve).toEqual([[0, 0], [1, 2]]);
+    });
+
+    it('reads vibrato and harmonics from newer formats', async () => {
+      const tab = await parseTex('5.1{v}.4 5.1{vw}.4 7.1{nh}.4 5.1{ph 12}.4 | 5.1{ah 7}.4 5.1{th 12}.4 5.1{sh 12}.4 5.1{fh 12}.4');
+      expect(topLine(tab)).toBe('e|---5~--5~--<7>--[5]--|---[5]--[5]--[5]--[5]--|');
+      expect(tab.tracks[0].notes.map((note) => note.techniques?.[0])).toEqual([
+        { type: 'vibrato', symbol: '~' },
+        { type: 'vibrato', symbol: '~' },
+        { type: 'natural-harmonic', symbol: '<>', semitones: 12 },
+        { type: 'pinch-harmonic', symbol: '[]', semitones: 12 },
+        { type: 'artificial-harmonic', symbol: '[]', semitones: 19 },
+        { type: 'tap-harmonic', symbol: '[]', semitones: 12 },
+        { type: 'semi-harmonic', symbol: '[]', semitones: 12 },
+        { type: 'feedback-harmonic', symbol: '[]', semitones: 12 },
+      ]);
     });
   });
 

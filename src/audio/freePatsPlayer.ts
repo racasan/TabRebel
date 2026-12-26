@@ -1,7 +1,7 @@
 import type { TabNoteEvent } from '../types/tab';
 import {
   buildSyntheticPluckVoiceMessage,
-  getNaturalHarmonicShift,
+  getHarmonicShift,
   getNoteDurationSeconds,
   getNoteStartOffsetSeconds,
   getPlayableAudioNotes,
@@ -35,6 +35,9 @@ const MIN_NOTE_VELOCITY = 92;
 const NOTE_VELOCITY_VARIATIONS = 17;
 const BOOTSTRAP_MIDI_KEY = 48;
 const BOOTSTRAP_NOTE_TICKS = 480;
+// The SoundFont is silent outside these keys.
+const LOWEST_RECORDED_KEY = 35;
+const HIGHEST_RECORDED_KEY = 86;
 const PITCH_WHEEL_STEPS = 16_383;
 const PITCH_WHEEL_RANGE_SEMITONES = 48;
 const PITCH_STEP_TICKS = 3;
@@ -74,7 +77,7 @@ export function getNoteMidiKey(
   const key = getStringOpenMidi(note.string, tuningMidi)
     + note.fret
     + pitchShiftSemitones
-    + getNaturalHarmonicShift(note);
+    + getHarmonicShift(note);
   return Math.min(127, Math.max(0, key));
 }
 
@@ -101,11 +104,11 @@ export function getNoteVelocity(
   return baseVelocity;
 }
 
-/** Steps that follow a note's bend or slide. A plain note has one step, at its written pitch. */
+/** Steps that follow a note's bend, slide, or vibrato. A plain note has one step, at its written pitch. */
 export function getNotePitchPoints(note: TabNoteEvent, durationTicks: number): SoundFontPitchPoint[] {
   const voice = buildSyntheticPluckVoiceMessage(note, 0);
   const points = [{ semitones: getVoicePitchOffset(voice, 0), ticks: 0 }];
-  if (!voice.pitchCurve && !voice.startFrequency && !voice.targetFrequency) return points;
+  if (!voice.pitchCurve && !voice.startFrequency && !voice.targetFrequency && !voice.isVibrato) return points;
 
   for (let ticks = PITCH_STEP_TICKS; ticks < durationTicks; ticks += PITCH_STEP_TICKS) {
     const semitones = getVoicePitchOffset(voice, ticks / MIDI_TICKS_PER_SECOND);
@@ -124,12 +127,15 @@ export function createSoundFontStep(
   const notes = getPlayableAudioNotes(activeNotes).map((note) => {
     const startTicks = Math.max(0, Math.round(getNoteStartOffsetSeconds(note) * MIDI_TICKS_PER_SECOND));
     const durationTicks = Math.max(1, Math.round(getNoteDurationSeconds(note) * MIDI_TICKS_PER_SECOND));
+    const soundingKey = getNoteMidiKey(note, tuningMidi, pitchShiftSemitones);
+    const key = Math.min(HIGHEST_RECORDED_KEY, Math.max(LOWEST_RECORDED_KEY, soundingKey));
 
     return {
       channel: note.string - 1,
       durationTicks,
-      key: getNoteMidiKey(note, tuningMidi, pitchShiftSemitones),
-      pitch: getNotePitchPoints(note, durationTicks),
+      key,
+      pitch: getNotePitchPoints(note, durationTicks)
+        .map(({ semitones, ticks }) => ({ semitones: semitones + soundingKey - key, ticks })),
       startTicks,
       velocity: getNoteVelocity(note),
     };

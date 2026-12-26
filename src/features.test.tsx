@@ -87,6 +87,21 @@ describe('Technique-aware synthetic pluck voice mapping', () => {
     expect(harmonicVoice.isHarmonic).toBe(true);
     expect(harmonicVoice.frequency).toBeGreaterThan(getNoteFrequency({ string: 1, fret: 5 }) * 2);
 
+    const slidToHarmonic = buildSyntheticPluckVoiceMessage(
+      makeNote({
+        string: 1,
+        fret: 7,
+        techniques: [
+          { type: 'slide-up', symbol: '/', fromFret: 5 },
+          { type: 'artificial-harmonic', symbol: '[]', semitones: 12 },
+        ],
+      }),
+      80,
+    );
+    expect(slidToHarmonic.isHarmonic).toBe(true);
+    expect(slidToHarmonic.frequency).toBeCloseTo(getNoteFrequency({ string: 1, fret: 19 }));
+    expect(slidToHarmonic.startFrequency).toBeCloseTo(getNoteFrequency({ string: 1, fret: 17 }));
+
     const normalVoice = buildSyntheticPluckVoiceMessage(makeNote(), 80);
     const ghostVoice = buildSyntheticPluckVoiceMessage(
       makeNote({ techniques: [{ type: 'ghost-note', symbol: '()' }] }),

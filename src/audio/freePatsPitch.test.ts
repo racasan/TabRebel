@@ -92,9 +92,9 @@ describe('Clean Electric pitch through the real synthesizer', () => {
   const samplesPlayed = createEmitter<number>();
 
   /** Plays a step like the app does and returns one channel of its sound. */
-  function play(notes: TabNoteEvent[], seconds: number): Float32Array {
+  function play(notes: TabNoteEvent[], seconds: number, tuningMidi?: number[]): Float32Array {
     rendered = [];
-    synth.playOneTimeMidiFile(createSoundFontMidiFile(alphaTab, createSoundFontStep(notes)));
+    synth.playOneTimeMidiFile(createSoundFontMidiFile(alphaTab, createSoundFontStep(notes, tuningMidi)));
     const frames = Math.ceil(seconds * SAMPLE_RATE);
     for (let requests = 0; rendered.length < frames && requests < 1000; requests += 1) sampleRequest.trigger();
     return Float32Array.from(rendered);
@@ -131,6 +131,32 @@ describe('Clean Electric pitch through the real synthesizer', () => {
     const openMidi = [64, 59, 55, 50, 45, 40][string - 1];
     const samples = play([note({ string, fret: 7 })], 0.6);
     expect(Math.abs(measureMidi(samples, 0.3, openMidi + 3, openMidi + 11) - (openMidi + 7))).toBeLessThan(0.15);
+  });
+
+  it.each([
+    { name: 'fret 22 on the high string', string: 1 as const, fret: 22, tuning: undefined, midi: 86 },
+    { name: 'fret 24 on the high string', string: 1 as const, fret: 24, tuning: undefined, midi: 88 },
+    { name: 'an open string tuned down to A', string: 6 as const, fret: 0, tuning: [64, 59, 55, 50, 45, 33], midi: 33 },
+  ])('plays $name, beyond or at the edge of the recorded notes', ({ string, fret, tuning, midi }) => {
+    const samples = play([note({ string, fret })], 0.6, tuning);
+    expect(measureLevel(samples, 0.2, midi)).toBeGreaterThan(0.001);
+    expect(Math.abs(measureMidi(samples, 0.25, midi - 4, midi + 4) - midi)).toBeLessThan(0.2);
+  });
+
+  it.each([1, 2, 3, 4, 5, 6] as const)('plays harmonics on string %i above their fret', (string) => {
+    const openMidi = [64, 59, 55, 50, 45, 40][string - 1];
+    const harmonic = note({ string, fret: 5, techniques: [{ type: 'natural-harmonic', symbol: '<>', semitones: 19 }] });
+    const samples = play([harmonic], 0.6);
+    expect(measureLevel(samples, 0.2, openMidi + 24)).toBeGreaterThan(0.001);
+    expect(Math.abs(measureMidi(samples, 0.25, openMidi + 20, openMidi + 28) - (openMidi + 24))).toBeLessThan(0.2);
+  });
+
+  it('moves the pitch up and down for vibrato', () => {
+    const samples = play([note({ techniques: [{ type: 'vibrato', symbol: '~' }] })], 1);
+    const heard = Array.from({ length: 28 }, (_, index) => measureMidi(samples, 0.25 + index * 0.02, 63, 69));
+    expect(Math.max(...heard) - 66).toBeGreaterThan(0.12);
+    expect(Math.min(...heard) - 66).toBeLessThan(-0.12);
+    expect(Math.max(...heard) - Math.min(...heard)).toBeLessThan(0.6);
   });
 
   it('follows a bend and release', () => {

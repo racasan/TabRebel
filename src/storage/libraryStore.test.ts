@@ -251,6 +251,21 @@ describe('libraryStore data safety', () => {
     expect(restored[1].pitchCurve).toBeUndefined();
   });
 
+  it('restores how a harmonic sounds and drops a damaged one', () => {
+    const tab = parseAsciiTab(riff(5), 'harmonic.txt');
+    const [first, second, ...others] = tab.tracks[0].notes;
+    const harmonic = { type: 'pinch-harmonic' as const, symbol: '[]', semitones: 12 };
+    const notes = [
+      { ...first, techniques: [harmonic] },
+      { ...second, techniques: [{ ...harmonic, semitones: 'high' as unknown as number }] },
+      ...others,
+    ];
+    saveLibraryItem({ ...tab, tracks: [{ ...tab.tracks[0], notes }] }, 120, 'normal', 'player', 0);
+    const restored = reloadFromStorage()[0].tab.tracks[0].notes;
+    expect(restored[0].techniques).toEqual([harmonic]);
+    expect(restored[1].techniques).toBeUndefined();
+  });
+
   it('stores tabs compactly and restores them unchanged', () => {
     const text = Array.from({ length: 20 }, () => riff(5)).join('\n\n');
     const tab = parseAsciiTab(text, 'song.txt');
