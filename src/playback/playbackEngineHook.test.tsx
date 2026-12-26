@@ -1,0 +1,223 @@
+import { StrictMode, act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { usePlaybackEngine, type PlaybackEngineState } from './playbackEngine';
+import type { TabNoteEvent } from '../types/tab';
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const notes: TabNoteEvent[] = [
+  {
+    id: 'loop-note-1',
+    trackId: 'track-1',
+    string: 1,
+    fret: 3,
+    startMs: 0,
+    durationMs: 100,
+    sourceLine: 0,
+    sourceColumn: 0,
+  },
+  {
+    id: 'loop-note-2',
+    trackId: 'track-1',
+    string: 1,
+    fret: 5,
+    startMs: 100,
+    durationMs: 100,
+    sourceLine: 0,
+    sourceColumn: 3,
+  },
+];
+
+describe('usePlaybackEngine loop completion state', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    document.body.replaceChildren();
+  });
+
+  it('counts explicit loop wraps and resets the count for a new start or restart', () => {
+    vi.useFakeTimers();
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const engineRef: { current?: PlaybackEngineState } = {};
+
+    function Harness() {
+      engineRef.current = usePlaybackEngine(notes, 120);
+      return null;
+    }
+
+    act(() => root.render(<Harness />));
+    act(() => engineRef.current?.playRange({ startStepIndex: 0, endStepIndex: 1 }));
+    act(() => vi.advanceTimersByTime(100));
+    act(() => vi.advanceTimersByTime(100));
+    expect(engineRef.current?.completedLoopCount).toBe(1);
+
+    act(() => engineRef.current?.restart());
+    expect(engineRef.current?.completedLoopCount).toBe(0);
+
+    act(() => vi.advanceTimersByTime(100));
+    act(() => vi.advanceTimersByTime(100));
+    expect(engineRef.current?.completedLoopCount).toBe(1);
+
+    act(() => engineRef.current?.playRange({ startStepIndex: 0, endStepIndex: 0 }));
+    expect(engineRef.current?.completedLoopCount).toBe(0);
+
+    act(() => root.unmount());
+  });
+
+  it('revises the transport for explicit controls but not natural note advancement', () => {
+    vi.useFakeTimers();
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const engineRef: { current?: PlaybackEngineState } = {};
+
+    function Harness() {
+      engineRef.current = usePlaybackEngine(notes, 120);
+      return null;
+    }
+
+    act(() => root.render(<Harness />));
+    expect(engineRef.current?.transportRevision).toBe(0);
+    act(() => engineRef.current?.play());
+    expect(engineRef.current?.transportRevision).toBe(1);
+
+    act(() => vi.advanceTimersByTime(100));
+    expect(engineRef.current?.currentStepIndex).toBe(1);
+    expect(engineRef.current?.transportRevision).toBe(1);
+
+    act(() => engineRef.current?.seek(0));
+    expect(engineRef.current?.transportRevision).toBe(2);
+    act(() => engineRef.current?.restart());
+    expect(engineRef.current?.transportRevision).toBe(3);
+
+    act(() => root.unmount());
+  });
+
+  it('emits audio-ready step events before committing playback UI state', () => {
+    vi.useFakeTimers();
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const engineRef: { current?: PlaybackEngineState } = {};
+    const events: Array<{ reason: string; stepIndex: number; visibleStepIndex?: number }> = [];
+
+    function Harness() {
+      engineRef.current = usePlaybackEngine(notes, 120);
+      return null;
+    }
+
+    act(() => root.render(<Harness />));
+    const unsubscribe = engineRef.current?.subscribeToStepStart((event) => {
+      events.push({
+        reason: event.reason,
+        stepIndex: event.stepIndex,
+        visibleStepIndex: engineRef.current?.currentStepIndex,
+      });
+    });
+
+    act(() => engineRef.current?.play());
+    expect(events.at(-1)).toEqual({ reason: 'play', stepIndex: 0, visibleStepIndex: 0 });
+
+    act(() => vi.advanceTimersByTime(100));
+    expect(events.at(-1)).toEqual({ reason: 'natural', stepIndex: 1, visibleStepIndex: 0 });
+    expect(engineRef.current?.currentStepIndex).toBe(1);
+
+    act(() => engineRef.current?.seek(0));
+    expect(events.at(-1)?.reason).toBe('seek');
+    act(() => engineRef.current?.restart());
+    expect(events.at(-1)?.reason).toBe('restart');
+
+    act(() => engineRef.current?.playRange(
+      { startStepIndex: 0, endStepIndex: 1 },
+      1,
+    ));
+    expect(events.at(-1)?.reason).toBe('restart');
+    act(() => vi.advanceTimersByTime(500));
+    expect(events.at(-1)?.reason).toBe('count-in-complete');
+
+    act(() => engineRef.current?.playRange({ startStepIndex: 0, endStepIndex: 1 }));
+    expect(events.at(-1)?.reason).toBe('range');
+
+    unsubscribe?.();
+    act(() => root.unmount());
+  });
+
+  it('keeps transport command identities stable across playback state changes', () => {
+    vi.useFakeTimers();
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const engineRef: { current?: PlaybackEngineState } = {};
+
+    function Harness() {
+      engineRef.current = usePlaybackEngine(notes, 120);
+      return null;
+    }
+
+    act(() => root.render(<Harness />));
+    const initialCommands = {
+      pause: engineRef.current?.pause,
+      play: engineRef.current?.play,
+      playRange: engineRef.current?.playRange,
+      restart: engineRef.current?.restart,
+      seek: engineRef.current?.seek,
+      setPlaybackRate: engineRef.current?.setPlaybackRate,
+      stepBackward: engineRef.current?.stepBackward,
+      stepForward: engineRef.current?.stepForward,
+      stop: engineRef.current?.stop,
+      toggleLoop: engineRef.current?.toggleLoop,
+    };
+
+    act(() => engineRef.current?.play());
+    act(() => vi.advanceTimersByTime(100));
+    act(() => engineRef.current?.pause());
+
+    expect({
+      pause: engineRef.current?.pause,
+      play: engineRef.current?.play,
+      playRange: engineRef.current?.playRange,
+      restart: engineRef.current?.restart,
+      seek: engineRef.current?.seek,
+      setPlaybackRate: engineRef.current?.setPlaybackRate,
+      stepBackward: engineRef.current?.stepBackward,
+      stepForward: engineRef.current?.stepForward,
+      stop: engineRef.current?.stop,
+      toggleLoop: engineRef.current?.toggleLoop,
+    }).toEqual(initialCommands);
+
+    act(() => root.unmount());
+  });
+
+  it('emits count-in-complete once under React StrictMode and clears loopRange on reset restart', () => {
+    vi.useFakeTimers();
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const engineRef: { current?: PlaybackEngineState } = {};
+    const countInEvents: number[] = [];
+
+    function Harness() {
+      engineRef.current = usePlaybackEngine(notes, 120);
+      return null;
+    }
+
+    act(() => root.render(<StrictMode><Harness /></StrictMode>));
+    const unsubscribe = engineRef.current?.subscribeToStepStart((event) => {
+      if (event.reason === 'count-in-complete') countInEvents.push(event.stepIndex);
+    });
+
+    act(() => engineRef.current?.playRange({ startStepIndex: 1, endStepIndex: 1 }, 2));
+    act(() => vi.advanceTimersByTime(500));
+    act(() => vi.advanceTimersByTime(500));
+    expect(countInEvents).toEqual([1]);
+
+    act(() => engineRef.current?.restart(true));
+    expect(engineRef.current?.currentStepIndex).toBe(0);
+
+    unsubscribe?.();
+    act(() => root.unmount());
+  });
+
+});

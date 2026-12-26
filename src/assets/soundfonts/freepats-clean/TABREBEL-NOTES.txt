@@ -1,0 +1,22 @@
+TabRebel articulation adjustments
+---------------------------------
+
+The bundled SoundFont is derived from:
+EGuitarFSBS-bridge-clean-small-20220911.sf2
+
+Original SHA-256:
+7CB7D7BD109E618050D5622469723B192AD4B2587601CE7F7C98220017E984B8
+
+Modified SHA-256:
+AE14315857EC10AFAA598861FEE1ED2D5BD752464767BB56E828441A2E379C60
+
+The original samples and license are unchanged. TabRebel adjusts only the
+instrument volume envelope to make held notes decay more like guitar strings:
+
+- Attack: 2 ms
+- Decay: 4 seconds to -100 dB
+- Sustain: -100 dB
+- Release: 250 ms
+
+The original and modified SoundFont remain available under the included
+Creative Commons CC0 public-domain dedication.

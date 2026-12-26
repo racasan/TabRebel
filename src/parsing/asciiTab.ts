@@ -1,0 +1,522 @@
+import type { ChordDiagram, ImportedTab, StringNumber, TabBlock, TabNoteEvent, TabTechnique, TempoInfo } from '../types/tab';
+
+const ASCII_EXTENSIONS = new Set(['txt', 'tab', 'text']);
+const DEFAULT_TEMPO = 120;
+const STEP_MS = 650;
+
+interface ParsedTabLine {
+  label: string;
+  body: string;
+  prefix: string;
+  suffix: string;
+}
+
+export interface AsciiParseResult extends ImportedTab {
+  notes: TabNoteEvent[];
+}
+
+export function isSupportedAsciiFile(fileName: string): boolean {
+  const extension = fileName.split('.').pop()?.toLowerCase() ?? '';
+  return ASCII_EXTENSIONS.has(extension);
+}
+
+export function parseAsciiTab(text: string, fileName = 'Untitled tab'): AsciiParseResult {
+  const normalizedText = normalizeLineEndings(text);
+  const lines = normalizedText.split('\n');
+  const tempo = detectTempo(normalizedText);
+  const parsedBlocks = findParsedTabBlocks(lines);
+  const blocks = parsedBlocks.map((entry) => entry.block);
+  const warnings: string[] = [];
+
+  if (blocks.length === 0) {
+    warnings.push('No valid six-string tab block was found.');
+  }
+
+  if (tempo.source === 'default') {
+    warnings.push('No tempo marking was found. Playback uses a default 120 BPM estimate.');
+  }
+
+  let measureOffset = 0;
+  let startMsOffset = 0;
+  const notes = parsedBlocks.flatMap(({ block, parsedLines }, index) => {
+    const blockNotes = extractNotesFromBlock(
+      block,
+      parsedLines,
+      getTabDisplayStartLine(index),
+      getQuarterNoteDurationMs(tempo.bpm),
+      measureOffset,
+      startMsOffset,
+    );
+    measureOffset += getBlockMeasureCount(parsedLines);
+    startMsOffset += getBlockDurationMs(parsedLines);
+    return blockNotes;
+  });
+  const tabText = getTabOnlyText(blocks);
+  const supplementalText = getSupplementalText(lines, blocks);
+  const chordDiagrams = extractChordDiagrams(lines);
+  const title = inferTitle(lines, fileName);
+  const importedAt = new Date().toISOString();
+  const tuning = getBlockTuning(parsedBlocks[0]);
+
+  return {
+    id: createId('tab', `${fileName}:${normalizedText.length}`),
+    title,
+    sourceFileName: fileName,
+    sourceFormat: 'ascii',
+    originalText: normalizedText,
+    flippedText: flipAsciiTabBlocks(normalizedText),
+    tabText,
+    flippedTabText: flipAsciiTabBlocks(tabText),
+    supplementalText,
+    tempo,
+    tracks: [
+      {
+        id: 'track-ascii-guitar',
+        name: 'Six-string guitar',
+        tuning,
+        stringCount: 6,
+        notes,
+      },
+    ],
+    notes,
+    blocks,
+    chordDiagrams,
+    warnings,
+    importedAt,
+  };
+}
+
+export function flipAsciiTabBlocks(text: string): string {
+  const normalizedText = normalizeLineEndings(text);
+  const lines = normalizedText.split('\n');
+  const blocks = findTabBlocks(lines);
+  const blockByStart = new Map(blocks.map((block) => [block.startLine, block]));
+  const output: string[] = [];
+
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const block = blockByStart.get(lineIndex);
+    if (!block) {
+      output.push(lines[lineIndex]);
+      continue;
+    }
+
+    output.push(...block.lines.slice().reverse());
+    lineIndex = block.endLine;
+  }
+
+  return output.join('\n');
+}
+
+interface ParsedTabBlock {
+  block: TabBlock;
+  parsedLines: ParsedTabLine[];
+}
+
+function findTabBlocks(lines: string[]): TabBlock[] {
+  return findParsedTabBlocks(lines).map((entry) => entry.block);
+}
+
+function findParsedTabBlocks(lines: string[]): ParsedTabBlock[] {
+  const blocks: ParsedTabBlock[] = [];
+
+  for (let index = 0; index <= lines.length - 6; index += 1) {
+    const candidateLines = lines.slice(index, index + 6);
+    const parsedLines = candidateLines.map(parseTabLine);
+
+    if (parsedLines.every(Boolean)) {
+      const validLines = parsedLines as ParsedTabLine[];
+      const stringOrder = getPhysicalStringOrder(validLines);
+      blocks.push({
+        block: {
+          id: `block-${blocks.length + 1}`,
+          startLine: index,
+          endLine: index + 5,
+          lines: candidateLines,
+          stringOrder,
+        },
+        parsedLines: validLines,
+      });
+      index += 5;
+    }
+  }
+
+  return blocks;
+}
+
+function parseTabLine(line: string): ParsedTabLine | null {
+  const match = line.match(/^(\s*)([A-Ga-g](?:#|b)?)(\s*)\|([^|]*(?:\|[^|]*)*)$/);
+  if (!match) return null;
+
+  const [, prefix, label, spacing, bodyWithBars] = match;
+  if (!/^[-\d|~bhp\/\\sxX().<>\sT]+$/.test(bodyWithBars)) return null;
+
+  return {
+    label,
+    prefix: `${prefix}${label}${spacing}|`,
+    body: bodyWithBars,
+    suffix: '',
+  };
+}
+
+function getPhysicalStringOrder(lines: ParsedTabLine[]): StringNumber[] {
+  const labels = lines.map((line) => line.label);
+  const highToLowScore = getTuningDirectionScore(labels, 'high-to-low');
+  const lowToHighScore = getTuningDirectionScore(labels, 'low-to-high');
+
+  return lowToHighScore < highToLowScore
+    ? [6, 5, 4, 3, 2, 1]
+    : [1, 2, 3, 4, 5, 6];
+}
+
+function getTuningDirectionScore(
+  labels: string[],
+  direction: 'high-to-low' | 'low-to-high',
+): number {
+  return labels.slice(0, -1).reduce((score, label, index) => {
+    const currentPitch = getPitchClass(label);
+    const nextPitch = getPitchClass(labels[index + 1]);
+    const interval = direction === 'high-to-low'
+      ? (currentPitch - nextPitch + 12) % 12
+      : (nextPitch - currentPitch + 12) % 12;
+    return score + Math.min(Math.abs(interval - 4), Math.abs(interval - 5));
+  }, 0);
+}
+
+function getPitchClass(label: string): number {
+  const basePitchClasses: Record<string, number> = {
+    A: 9,
+    B: 11,
+    C: 0,
+    D: 2,
+    E: 4,
+    F: 5,
+    G: 7,
+  };
+  const root = label[0].toUpperCase();
+  const accidental = label.slice(1);
+  const adjustment = accidental === '#' ? 1 : accidental === 'b' ? -1 : 0;
+  return (basePitchClasses[root] + adjustment + 12) % 12;
+}
+
+function getBlockTuning(parsedBlock: ParsedTabBlock | undefined): string[] {
+  if (!parsedBlock) return ['E', 'B', 'G', 'D', 'A', 'E'];
+  const labelsByString = parsedBlock.block.stringOrder
+    .map((string, index) => ({ string, label: normalizeTuningLabel(parsedBlock.parsedLines[index].label) }))
+    .sort((left, right) => left.string - right.string);
+  return labelsByString.map((entry) => entry.label);
+}
+
+function normalizeTuningLabel(label: string): string {
+  return `${label[0].toUpperCase()}${label.slice(1)}`;
+}
+
+function extractNotesFromBlock(
+  block: TabBlock,
+  parsedLines: ParsedTabLine[],
+  displayStartLine: number,
+  noteDurationMs: number,
+  measureOffset: number,
+  startMsOffset: number,
+): TabNoteEvent[] {
+  const notes: TabNoteEvent[] = [];
+
+  parsedLines.forEach((line, lineOffset) => {
+    const tabStartColumn = line.prefix.length;
+
+    for (let bodyIndex = 0; bodyIndex < line.body.length; bodyIndex += 1) {
+      const parsedNote = readTabNote(line.body, bodyIndex);
+      if (!parsedNote) continue;
+
+      parsedNote.notes.forEach((note) => {
+        notes.push({
+          id: `${block.id}-line-${lineOffset}-col-${note.bodyIndex}`,
+          trackId: 'track-ascii-guitar',
+          measure: measureOffset + getMeasureForColumn(line.body, note.bodyIndex),
+          beat: getBeatForColumn(line.body, note.bodyIndex),
+          string: block.stringOrder[lineOffset],
+          fret: note.fret,
+          startMs: startMsOffset + getStartMsForColumn(note.bodyIndex),
+          durationMs: noteDurationMs,
+          sourceLine: displayStartLine + lineOffset,
+          sourceColumn: tabStartColumn + note.bodyIndex,
+          techniques: note.techniques,
+        });
+      });
+
+      bodyIndex = parsedNote.nextIndex - 1;
+    }
+  });
+
+  return notes.sort((a, b) => a.startMs - b.startMs || a.string - b.string);
+}
+
+function getBlockMeasureCount(parsedLines: ParsedTabLine[]): number {
+  const parsedLine = parsedLines[0];
+  if (!parsedLine) return 1;
+  return Math.max(1, parsedLine.body.split('|').filter((segment) => segment.length > 0).length);
+}
+
+function getBlockDurationMs(parsedLines: ParsedTabLine[]): number {
+  const bodyLength = Math.max(1, ...parsedLines.map((line) => line.body.length));
+  return bodyLength * STEP_MS;
+}
+
+function getMeasureForColumn(body: string, column: number): number {
+  return body.slice(0, Math.max(0, column)).replace(/^\|+/, '').split('|').length;
+}
+
+function getBeatForColumn(body: string, column: number): number {
+  const barStart = body.lastIndexOf('|', Math.max(0, column - 1)) + 1;
+  const nextBarline = body.indexOf('|', column);
+  const barEnd = nextBarline >= 0 ? nextBarline : body.length;
+  const barWidth = Math.max(1, barEnd - barStart);
+  const positionInBar = Math.max(0, column - barStart);
+  return Math.min(4, Math.floor((positionInBar / barWidth) * 4) + 1);
+}
+
+interface ParsedNoteToken {
+  fret: number;
+  bodyIndex: number;
+  techniques?: TabTechnique[];
+}
+
+function readTabNote(body: string, startIndex: number): { notes: ParsedNoteToken[]; nextIndex: number } | null {
+  const char = body[startIndex];
+
+  if (/[xX]/.test(char)) {
+    return {
+      notes: [{ fret: -1, bodyIndex: startIndex, techniques: [{ type: 'mute', symbol: char.toLowerCase() }] }],
+      nextIndex: startIndex + 1,
+    };
+  }
+
+  const wrapped = readWrappedFret(body, startIndex);
+  if (wrapped) return wrapped;
+
+  const tapped = readTappedFret(body, startIndex);
+  if (tapped) return tapped;
+
+  const fret = readFret(body, startIndex);
+  if (!fret) return null;
+
+  const notes: ParsedNoteToken[] = [{ fret: fret.value, bodyIndex: startIndex }];
+  let currentFret = fret.value;
+  let nextIndex = fret.nextIndex;
+
+  while (nextIndex < body.length) {
+    const operator = body[nextIndex];
+
+    if (operator === '~') {
+      notes[notes.length - 1].techniques = appendTechnique(notes[notes.length - 1].techniques, {
+        type: 'vibrato',
+        symbol: '~',
+      });
+      nextIndex += 1;
+      continue;
+    }
+
+    if (/b/i.test(operator)) {
+      const target = readFret(body, nextIndex + 1);
+      if (!target) break;
+      notes[notes.length - 1].techniques = appendTechnique(notes[notes.length - 1].techniques, {
+        type: 'bend',
+        symbol: operator,
+        targetFret: target.value,
+      });
+      nextIndex = target.nextIndex;
+      continue;
+    }
+
+    const techniqueType = getLinkedTechniqueType(operator);
+    if (!techniqueType) break;
+
+    const target = readFret(body, nextIndex + 1);
+    if (!target) break;
+
+    notes.push({
+      fret: target.value,
+      bodyIndex: nextIndex + 1,
+      techniques: [
+        {
+          type: techniqueType,
+          symbol: operator,
+          fromFret: currentFret,
+        },
+      ],
+    });
+    currentFret = target.value;
+    nextIndex = target.nextIndex;
+  }
+
+  return { notes, nextIndex };
+}
+
+function readWrappedFret(body: string, startIndex: number): { notes: ParsedNoteToken[]; nextIndex: number } | null {
+  const opener = body[startIndex];
+  const closer = opener === '(' ? ')' : opener === '<' ? '>' : '';
+  if (!closer) return null;
+
+  const fret = readFret(body, startIndex + 1);
+  if (!fret || body[fret.nextIndex] !== closer) return null;
+
+  const technique: TabTechnique =
+    opener === '('
+      ? { type: 'ghost-note', symbol: '()' }
+      : { type: 'natural-harmonic', symbol: '<>' };
+
+  return {
+    notes: [{ fret: fret.value, bodyIndex: startIndex + 1, techniques: [technique] }],
+    nextIndex: fret.nextIndex + 1,
+  };
+}
+
+function readTappedFret(body: string, startIndex: number): { notes: ParsedNoteToken[]; nextIndex: number } | null {
+  if (body[startIndex] !== 'T') return null;
+
+  const fret = readFret(body, startIndex + 1);
+  if (!fret) return null;
+
+  return {
+    notes: [
+      {
+        fret: fret.value,
+        bodyIndex: startIndex + 1,
+        techniques: [{ type: 'tapping', symbol: 'T' }],
+      },
+    ],
+    nextIndex: fret.nextIndex,
+  };
+}
+
+function readFret(body: string, startIndex: number): { value: number; nextIndex: number } | null {
+  const fretText = body.slice(startIndex).match(/^\d+/)?.[0];
+  if (!fretText) return null;
+
+  return {
+    value: Number(fretText),
+    nextIndex: startIndex + fretText.length,
+  };
+}
+
+function getLinkedTechniqueType(operator: string): TabTechnique['type'] | null {
+  if (/h|\^/i.test(operator)) return 'hammer-on';
+  if (/p/i.test(operator)) return 'pull-off';
+  if (operator === '/') return 'slide-up';
+  if (operator === '\\') return 'slide-down';
+  return null;
+}
+
+function appendTechnique(techniques: TabTechnique[] | undefined, technique: TabTechnique): TabTechnique[] {
+  return [...(techniques ?? []), technique];
+}
+
+function getTabDisplayStartLine(blockIndex: number): number {
+  return blockIndex * 7;
+}
+
+function getTabOnlyText(blocks: TabBlock[]): string {
+  if (blocks.length === 0) return '';
+
+  const output: string[] = [];
+  blocks.forEach((block, index) => {
+    if (index > 0) output.push('');
+    output.push(...block.lines);
+  });
+  return output.join('\n');
+}
+
+function getSupplementalText(lines: string[], blocks: TabBlock[]): string {
+  const tabLineIndexes = new Set<number>();
+  blocks.forEach((block) => {
+    for (let index = block.startLine; index <= block.endLine; index += 1) {
+      tabLineIndexes.add(index);
+    }
+  });
+
+  return trimBlankEdges(lines.filter((_, index) => !tabLineIndexes.has(index))).join('\n');
+}
+
+function extractChordDiagrams(lines: string[]): ChordDiagram[] {
+  const diagrams: ChordDiagram[] = [];
+  const seen = new Set<string>();
+
+  lines.forEach((line) => {
+    const match = line.trim().match(/^([A-G](?:#|b)?[A-Za-z0-9#b()+/-]*)\s+([xXoO0-9]{6})$/);
+    if (!match) return;
+
+    const [, name, shape] = match;
+    const frets = Array.from(shape).map((value) => {
+      if (/x/i.test(value)) return null;
+      if (/o/i.test(value)) return 0;
+      return Number(value);
+    });
+    const key = `${name}:${frets.join(',')}`;
+    if (seen.has(key)) return;
+
+    seen.add(key);
+    diagrams.push({ name, frets });
+  });
+
+  return diagrams;
+}
+
+function trimBlankEdges(lines: string[]): string[] {
+  let start = 0;
+  let end = lines.length;
+
+  while (start < end && lines[start].trim() === '') start += 1;
+  while (end > start && lines[end - 1].trim() === '') end -= 1;
+
+  return lines.slice(start, end);
+}
+
+function getStartMsForColumn(column: number): number {
+  return Math.max(0, column) * STEP_MS;
+}
+
+function getQuarterNoteDurationMs(bpm: number): number {
+  return Math.round(60_000 / Math.min(260, Math.max(30, Math.round(bpm))));
+}
+
+function detectTempo(text: string): TempoInfo {
+  const patterns = [
+    /(?:tempo\s*=\s*)(\d{2,3})/i,
+    /(?:bpm\s+)(\d{2,3})/i,
+    /(?:q\s*=\s*)(\d{2,3})/i,
+    /(\d{2,3})\s*bpm/i,
+  ];
+
+  for (const pattern of patterns) {
+    const match = text.match(pattern);
+    if (!match) continue;
+
+    const bpm = Number(match[1]);
+    if (bpm >= 30 && bpm <= 260) {
+      return { bpm, source: 'detected' };
+    }
+  }
+
+  return { bpm: DEFAULT_TEMPO, source: 'default' };
+}
+
+function inferTitle(lines: string[], fileName: string): string {
+  const meaningfulLine = lines.find((line) => {
+    const trimmed = line.trim();
+    return trimmed.length > 0 && !parseTabLine(trimmed) && !/bpm|tempo|q\s*=/i.test(trimmed);
+  });
+
+  if (meaningfulLine) return meaningfulLine.trim().slice(0, 80);
+  return fileName.replace(/\.[^.]+$/, '') || 'Untitled tab';
+}
+
+function createId(prefix: string, seed: string): string {
+  let hash = 0;
+  for (let index = 0; index < seed.length; index += 1) {
+    hash = (hash * 31 + seed.charCodeAt(index)) >>> 0;
+  }
+  return `${prefix}-${hash.toString(36)}`;
+}
+
+function normalizeLineEndings(text: string): string {
+  return text.replace(/\r\n?/g, '\n');
+}

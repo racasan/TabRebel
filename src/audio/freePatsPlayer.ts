@@ -1,0 +1,327 @@
+import type { TabNoteEvent } from '../types/tab';
+import { getNoteDurationSeconds, getNoteStartOffsetSeconds, getPlayableAudioNotes, getStringOpenMidi } from './noteAudio';
+import freePatsLicenseUrl from '../assets/soundfonts/freepats-clean/cc0.txt?url&no-inline';
+import freePatsModificationNotesUrl from '../assets/soundfonts/freepats-clean/TABREBEL-NOTES.txt?url&no-inline';
+import freePatsReadmeUrl from '../assets/soundfonts/freepats-clean/readme.txt?url&no-inline';
+import freePatsSoundFontUrl from '../assets/soundfonts/freepats-clean/EGuitarFSBS-bridge-clean-small-tabrebel.sf2?url';
+
+export type SoundFontLoadStatus = 'idle' | 'loading' | 'ready' | 'error';
+
+export const FREEPATS_BANK = 0;
+export const FREEPATS_PROGRAM = 0;
+export const FREEPATS_ORIGINAL_SOUND_FONT_SHA256 = '7CB7D7BD109E618050D5622469723B192AD4B2587601CE7F7C98220017E984B8';
+export const FREEPATS_SOUND_FONT_SHA256 = 'AE14315857EC10AFAA598861FEE1ED2D5BD752464767BB56E828441A2E379C60';
+export const FREEPATS_PROVENANCE = {
+  licenseUrl: freePatsLicenseUrl,
+  modificationNotesUrl: freePatsModificationNotesUrl,
+  readmeUrl: freePatsReadmeUrl,
+  sourceUrl: 'https://freepats.zenvoid.org/ElectricGuitar/clean-electric-guitar.html',
+  soundFontUrl: freePatsSoundFontUrl,
+} as const;
+
+const MIDI_CHANNEL = 0;
+const MIDI_DIVISION = 960;
+const MIDI_TEMPO = 120;
+const MIDI_TICKS_PER_SECOND = (MIDI_DIVISION * MIDI_TEMPO) / 60;
+const MIN_NOTE_VELOCITY = 92;
+const NOTE_VELOCITY_VARIATIONS = 17;
+const BOOTSTRAP_MIDI_KEY = 48;
+const BOOTSTRAP_NOTE_TICKS = 480;
+const SOUND_FONT_LOAD_TIMEOUT_MS = 15_000;
+
+export interface SoundFontStepNote {
+  durationTicks: number;
+  key: number;
+  startTicks: number;
+  velocity: number;
+}
+
+export interface SoundFontStep {
+  bank: number;
+  notes: SoundFontStepNote[];
+  program: number;
+  totalTicks: number;
+}
+
+type AlphaTabModule = typeof import('@coderline/alphatab');
+
+export function getNoteMidiKey(
+  note: Pick<TabNoteEvent, 'string' | 'fret'>,
+  tuningMidi?: readonly number[],
+  pitchShiftSemitones = 0,
+): number {
+  return Math.min(127, Math.max(0, getStringOpenMidi(note.string, tuningMidi) + note.fret + pitchShiftSemitones));
+}
+
+export function getSoundFontMasterVolume(volume: number): number {
+  const safeVolume = Number.isFinite(volume) ? volume : 0;
+  return Math.min(1, Math.max(0, safeVolume / 100));
+}
+
+export function getNoteVelocity(
+  note: Pick<TabNoteEvent, 'fret' | 'startMs' | 'string' | 'trackId' | 'techniques'>,
+): number {
+  const identity = `${note.trackId}|${note.startMs}|${note.string}|${note.fret}`;
+  let hash = 2_166_136_261;
+
+  for (let index = 0; index < identity.length; index += 1) {
+    hash ^= identity.charCodeAt(index);
+    hash = Math.imul(hash, 16_777_619);
+  }
+
+  const baseVelocity = MIN_NOTE_VELOCITY + ((hash >>> 0) % NOTE_VELOCITY_VARIATIONS);
+  if (note.techniques?.some((technique) => technique.type === 'ghost-note')) {
+    return Math.max(32, Math.round(baseVelocity * 0.5));
+  }
+  return baseVelocity;
+}
+
+export function createSoundFontStep(
+  activeNotes: TabNoteEvent[],
+  tuningMidi?: readonly number[],
+  pitchShiftSemitones = 0,
+): SoundFontStep {
+  const notes = getPlayableAudioNotes(activeNotes).map((note) => {
+    const startTicks = Math.max(0, Math.round(getNoteStartOffsetSeconds(note) * MIDI_TICKS_PER_SECOND));
+    const durationTicks = Math.max(1, Math.round(getNoteDurationSeconds(note) * MIDI_TICKS_PER_SECOND));
+
+    return {
+      durationTicks,
+      key: getNoteMidiKey(note, tuningMidi, pitchShiftSemitones),
+      startTicks,
+      velocity: getNoteVelocity(note),
+    };
+  });
+  const totalTicks = Math.max(1, ...notes.map((note) => note.startTicks + note.durationTicks));
+
+  return {
+    bank: FREEPATS_BANK,
+    notes,
+    program: FREEPATS_PROGRAM,
+    totalTicks,
+  };
+}
+
+export function createSoundFontMidiFile(
+  alphaTab: AlphaTabModule,
+  step: SoundFontStep,
+): import('@coderline/alphatab').midi.MidiFile {
+  const midiFile = new alphaTab.midi.MidiFile();
+  midiFile.division = MIDI_DIVISION;
+  midiFile.format = alphaTab.midi.MidiFileFormat.SingleTrackMultiChannel;
+
+  const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midiFile);
+  handler.addTempo(0, MIDI_TEMPO);
+  handler.addControlChange(
+    0,
+    0,
+    MIDI_CHANNEL,
+    alphaTab.midi.ControllerType.BankSelectCoarse,
+    step.bank,
+  );
+  handler.addControlChange(
+    0,
+    0,
+    MIDI_CHANNEL,
+    alphaTab.midi.ControllerType.BankSelectFine,
+    0,
+  );
+  handler.addProgramChange(0, 0, MIDI_CHANNEL, step.program);
+  step.notes.forEach((note) => {
+    handler.addNote(
+      0,
+      note.startTicks,
+      note.durationTicks,
+      note.key,
+      note.velocity,
+      MIDI_CHANNEL,
+    );
+  });
+  handler.finishTrack(0, step.totalTicks);
+  return midiFile;
+}
+
+export function createSoundFontBootstrapMidi(
+  alphaTab: AlphaTabModule,
+): import('@coderline/alphatab').midi.MidiFile {
+  return createSoundFontMidiFile(alphaTab, {
+    bank: FREEPATS_BANK,
+    notes: [{
+      durationTicks: BOOTSTRAP_NOTE_TICKS,
+      key: BOOTSTRAP_MIDI_KEY,
+      startTicks: 0,
+      velocity: 1,
+    }],
+    program: FREEPATS_PROGRAM,
+    totalTicks: BOOTSTRAP_NOTE_TICKS,
+  });
+}
+
+class FreePatsPlayer {
+  private api: import('@coderline/alphatab').AlphaTabApi | null = null;
+  private alphaTab: AlphaTabModule | null = null;
+  private attemptId = 0;
+  private host: HTMLDivElement | null = null;
+  private initializePromise: Promise<void> | null = null;
+  private listeners = new Set<() => void>();
+  private loadTimeout: number | null = null;
+  private status: SoundFontLoadStatus = 'idle';
+
+  getStatus = (): SoundFontLoadStatus => this.status;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  initialize(): Promise<void> {
+    if (this.initializePromise) return this.initializePromise;
+
+    if (typeof window === 'undefined' || typeof document === 'undefined' || typeof Worker === 'undefined') {
+      this.setStatus('error');
+      return Promise.resolve();
+    }
+
+    this.attemptId += 1;
+    const currentAttempt = this.attemptId;
+    this.setStatus('loading');
+    this.initializePromise = this.createPlayer(currentAttempt);
+    return this.initializePromise;
+  }
+
+  play(
+    activeNotes: TabNoteEvent[],
+    volume: number,
+    tuningMidi?: readonly number[],
+    pitchShiftSemitones = 0,
+  ): boolean {
+    const player = this.api?.player;
+    if (this.status !== 'ready' || !player || !this.alphaTab) return false;
+
+    const step = createSoundFontStep(activeNotes, tuningMidi, pitchShiftSemitones);
+    if (step.notes.length === 0) return false;
+
+    player.masterVolume = getSoundFontMasterVolume(volume);
+    player.playOneTimeMidiFile(createSoundFontMidiFile(this.alphaTab, step));
+    return true;
+  }
+
+  stop(): void {
+    this.api?.player?.stop();
+  }
+
+  private async createPlayer(attemptId: number): Promise<void> {
+    try {
+      const alphaTab = await import('@coderline/alphatab');
+      if (attemptId !== this.attemptId) return;
+
+      const host = document.createElement('div');
+      host.hidden = true;
+      host.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(host);
+
+      const api = new alphaTab.AlphaTabApi(host, {
+        core: {
+          useWorkers: true,
+        },
+        player: {
+          enableCursor: false,
+          enableElementHighlighting: false,
+          enableUserInteraction: false,
+          playerMode: alphaTab.PlayerMode.EnabledSynthesizer,
+          soundFont: freePatsSoundFontUrl,
+        },
+      });
+
+      this.alphaTab = alphaTab;
+      this.api = api;
+      this.host = host;
+      api.error.on((error) => {
+        if (attemptId !== this.attemptId) return;
+        this.fail('Could not initialize the FreePats guitar sound.', error);
+      });
+      api.playerReady.on(() => {
+        if (attemptId !== this.attemptId) return;
+        this.clearLoadTimeout();
+        this.setStatus('ready');
+      });
+      api.soundFontLoaded.on(() => {
+        if (attemptId !== this.attemptId) return;
+        const player = api.player;
+        if (!player) {
+          this.fail('Could not prepare the FreePats guitar synthesizer.');
+          return;
+        }
+        player.loadMidiFile(createSoundFontBootstrapMidi(alphaTab));
+      });
+      if (api.player) {
+        api.player.soundFontLoadFailed.on((error) => {
+          if (attemptId !== this.attemptId) return;
+          this.fail('Could not load the FreePats guitar SoundFont.', error);
+        });
+      }
+      this.loadTimeout = window.setTimeout(() => {
+        if (attemptId !== this.attemptId) return;
+        this.fail('The FreePats guitar sound timed out while loading.');
+      }, SOUND_FONT_LOAD_TIMEOUT_MS);
+    } catch (error) {
+      if (attemptId !== this.attemptId) return;
+      this.fail('Could not initialize the FreePats guitar sound.', error);
+    }
+  }
+
+  private clearLoadTimeout(): void {
+    if (this.loadTimeout === null) return;
+    window.clearTimeout(this.loadTimeout);
+    this.loadTimeout = null;
+  }
+
+  private destroyApi(): void {
+    try {
+      this.api?.destroy();
+    } catch {
+      // Ignore cleanup errors from partially initialized alphaTab instances.
+    }
+    this.api = null;
+    this.alphaTab = null;
+    this.host?.remove();
+    this.host = null;
+  }
+
+  private fail(message: string, error?: unknown): void {
+    this.attemptId += 1;
+    this.clearLoadTimeout();
+    this.destroyApi();
+    this.initializePromise = null;
+    console.error(message, error);
+    this.setStatus('error');
+  }
+
+  private setStatus(status: SoundFontLoadStatus): void {
+    if (this.status === status) return;
+    this.status = status;
+    this.listeners.forEach((listener) => listener());
+  }
+}
+
+const freePatsPlayer = new FreePatsPlayer();
+
+export const getFreePatsStatus = freePatsPlayer.getStatus;
+export const subscribeToFreePatsStatus = freePatsPlayer.subscribe;
+
+export function initializeFreePatsPlayer(): Promise<void> {
+  return freePatsPlayer.initialize();
+}
+
+export function playFreePatsStep(
+  activeNotes: TabNoteEvent[],
+  volume: number,
+  tuningMidi?: readonly number[],
+  pitchShiftSemitones = 0,
+): boolean {
+  return freePatsPlayer.play(activeNotes, volume, tuningMidi, pitchShiftSemitones);
+}
+
+export function stopFreePatsPlayer(): void {
+  freePatsPlayer.stop();
+}

@@ -1,0 +1,11 @@
+node_modules
+dist
+out
+coverage
+.vite
+.vitest
+.idea
+.superpowers
+.worktrees
+*.local
+debug.log

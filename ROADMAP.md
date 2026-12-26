@@ -1,0 +1,46 @@
+# TabRebel Roadmap & Future Ideas
+
+This document tracks planned features and experimental ideas for future versions of **TabRebel**.
+
+---
+
+## Planned Hardware & Practice Integrations
+
+### 1. USB / MIDI Foot Pedal Support (Web MIDI API)
+- Connect standard USB / MIDI foot controllers (e.g. PageFlip, AirTurn, Boss, generic 2–4 button MIDI pedals) directly through Chromium's Web MIDI API — zero native drivers required.
+- Bind pedal switches to hands-free practice actions:
+  - Play / Pause
+  - Restart current loop
+  - Tap tempo / slow down by 5%
+  - Toggle metronome
+  - Jump between saved loops for the current song
+- *Status:* Planned once physical pedal hardware is available for end-to-end testing.
+
+---
+
+## Experimental & "Boil-the-Ocean" Ideas
+
+### 2. Live Microphone "Wait Mode" (Real-Time Pitch Detection)
+- Listen to an acoustic or electric guitar through the microphone or an audio interface using a low-latency `AudioWorklet` pitch detector (YIN / autocorrelation).
+- Pause the playback cursor on each note until you play the right pitch on your guitar, then automatically advance to the next step.
+- Highlight intonation accuracy (flat / sharp / spot-on) right on the fretboard.
+
+### 3. Adaptive "Flow State" Speed Ramp
+- Combine **Wait Mode** / audio onset accuracy with **Tiny Loops Speed Ramp**:
+  - Automatically bump tempo by +2–5% only after you nail a loop cleanly multiple times in a row.
+  - Gently step tempo down by -5% when missed notes or timing slips cluster in a tricky bar.
+
+### 4. 3D First-Person "Chin-POV" Guitar Neck
+- Optional WebGL / Three.js 3D guitar neck rendered from the exact perspective of looking down over the fretboard from your own shoulder/chin.
+- Physically accurate string perspective, depth cues, glowing fret markers, and animated string vibration on active notes.
+
+### 5. Algorithmic Fingering Optimizer ("Tab Doctor")
+- Analyze imported ASCII and Guitar Pro tabs (many of which contain awkward or physically impossible fret stretches) using a dynamic-programming hand-position solver.
+- Offer a one-click **"Optimize Fingerings"** toggle that re-maps notes to equivalent pitches on adjacent strings to minimize hand travel and uncomfortable stretches, while preserving original pitch and timing.
+
+### 6. Audio Backing-Track Sync with Pitch-Preserving Time-Stretch
+- Drop an `.mp3` / `.wav` backing track alongside a tab and pin beat markers to sync playback.
+- Slow down the tab and the real audio backing track together (e.g., to 65% speed) without shifting pitch, using a WebAssembly / Web Audio phase-vocoder or SoundTouch time-stretcher.
+
+### 7. Webcam "Fretting-Hand Mirror"
+- Optional corner picture-in-picture webcam feed (mirrored horizontally) right beside the Guitar Neck module so you can check wrist angle, thumb placement, and finger economy without looking away from the tab.
