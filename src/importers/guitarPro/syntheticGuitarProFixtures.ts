@@ -20,6 +20,8 @@ export interface SyntheticGpNoteSpec {
   trill?: [fret: number, speed: number];
   /** Stored on the whole beat. */
   tap?: boolean;
+  /** Grace note before this one: its fret (-1 for a muted one), 1 to slide or 3 to hammer into this note, and its length code. */
+  grace?: [fret: number, lead: number, length?: number];
 }
 
 export interface SyntheticGpBeatSpec {
@@ -240,7 +242,7 @@ export function buildSyntheticGuitarProBinary(spec: SyntheticGpSongSpec): ArrayB
           const note = notesByBit.get(bit);
           if (!note) continue;
           const hasEffects = Boolean(
-            note.bend || note.hammerPull || note.slide
+            note.bend || note.hammerPull || note.slide || note.grace
             || (spec.version === 'gp4' && (note.vibrato || note.harmonic || note.palmMute || note.trill)),
           );
           writer.writeUnsignedByte(0x20 | (hasEffects ? 0x08 : 0)); // note type + fret present
@@ -250,7 +252,8 @@ export function buildSyntheticGuitarProBinary(spec: SyntheticGpSongSpec): ArrayB
           writer.writeUnsignedByte(
             (note.bend ? 0x01 : 0)
             | (note.hammerPull ? 0x02 : 0)
-            | (note.slide && spec.version === 'gp3' ? 0x04 : 0),
+            | (note.slide && spec.version === 'gp3' ? 0x04 : 0)
+            | (note.grace ? 0x10 : 0),
           );
           if (spec.version === 'gp4') {
             writer.writeUnsignedByte(
@@ -263,6 +266,12 @@ export function buildSyntheticGuitarProBinary(spec: SyntheticGpSongSpec): ArrayB
           }
           if (note.bend) {
             writeBendPoints(writer, note.bend);
+          }
+          if (note.grace) {
+            writer.writeByte(note.grace[0]);
+            writer.writeByte(6); // loudness
+            writer.writeByte(note.grace[1]);
+            writer.writeByte(note.grace[2] ?? 1);
           }
           if (note.slide && spec.version === 'gp4') writer.writeByte(note.slide);
           if (note.harmonic && spec.version === 'gp4') writer.writeByte(note.harmonic);

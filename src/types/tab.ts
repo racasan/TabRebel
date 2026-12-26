@@ -26,7 +26,8 @@ export type TabTechniqueType =
   | 'tapping'
   | 'palm-mute'
   | 'trill'
-  | 'tremolo-bar';
+  | 'tremolo-bar'
+  | 'grace-note';
 
 export interface TabTechnique {
   type: TabTechniqueType;

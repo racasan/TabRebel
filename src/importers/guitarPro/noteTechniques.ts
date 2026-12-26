@@ -1,5 +1,6 @@
 import type { StringNumber, TabPitchPoint, TabTechnique } from '../../types/tab';
 import { formatBendFret, formatTremoloBar } from '../../utils/tabTechniques';
+import type { GpGrace } from './graceNotes';
 import { addPitchCurves, getTrillCurve } from '../../utils/pitchCurves';
 
 export type GpHarmonicType = Extract<TabTechnique['type'], `${string}-harmonic`>;
@@ -58,6 +59,7 @@ export interface GpNote {
   isPalmMuted?: boolean;
   isTapped?: boolean;
   trill?: GpTrill;
+  grace?: GpGrace;
   /** The note this one is hammered, pulled, or slid from. */
   reachedFrom?: { fret: number; isSlide: boolean };
 }
@@ -194,6 +196,8 @@ export function getNoteTechniques(note: GpNote): NoteTechniques {
     suffix += slide.symbol;
     pitchCurve ??= [[SLIDE_OUT_START, 0], [1, slideOutFrets]];
   }
+
+  if (note.grace) techniques.push({ type: 'grace-note', symbol: 'g' });
 
   const bar = note.bar ?? [];
   const furthest = bar.reduce((found, { semitones }) => (Math.abs(semitones) > Math.abs(found) ? semitones : found), 0);

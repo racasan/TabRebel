@@ -25,6 +25,7 @@ import {
   type GpNoteEffects,
   type GpTrill,
 } from './noteTechniques';
+import { getGraceTicks, loadScoreWithGraceTicks, placeGraceNotes } from './graceNotes';
 import { sanitizeImportedTrackName } from './trackName';
 
 type GuitarProExtension = 'gp3' | 'gp4';
@@ -113,7 +114,10 @@ const LEGACY_HARMONICS: Record<number, { type: GpHarmonicType; touchedFret: numb
 // Trill speeds used by GP4 files, as note values.
 const LEGACY_TRILL_SPEEDS: Record<number, number | undefined> = { 1: 16, 2: 32, 3: 64 };
 const DEFAULT_TRILL_SPEED = 32;
+const ALPHATAB_GRACE_ON_BEAT = 1;
 const TAPPING_CODE = 1;
+// How a GP3 or GP4 grace note leads to its main note. A bend (2) is not imported.
+const LEGACY_GRACE_LEADS: Record<number, GpNoteEffects['leadsTo']> = { 1: 'slide', 3: 'hammer-pull' };
 // alphaTab's HarmonicType.
 const HARMONICS: Record<number, GpHarmonicType | undefined> = {
   1: 'natural-harmonic',
@@ -181,9 +185,12 @@ async function parseAlphaTabGuitarProTrackChoices(
   extension: AlphaTabGuitarProExtension,
 ): Promise<GuitarProTrackChoice[]> {
   let score: AlphaTabScore;
+  let storedGraceTicks: Map<object, number>;
   try {
     const alphaTab = await import('@coderline/alphatab');
-    score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(buffer)) as AlphaTabScore;
+    const loaded = loadScoreWithGraceTicks(alphaTab, new Uint8Array(buffer));
+    score = loaded.score as AlphaTabScore;
+    storedGraceTicks = loaded.graceTicks;
   } catch (error) {
     throw new Error(`Unsupported Guitar Pro version. AlphaTab could not parse this ${extension.toUpperCase()} file.`, {
       cause: error,
@@ -191,7 +198,7 @@ async function parseAlphaTabGuitarProTrackChoices(
   }
 
   const tempo = clampTempo(score.tempo);
-  const song = readAlphaTabSong(score, tempo);
+  const song = readAlphaTabSong(score, tempo, storedGraceTicks);
   const title = score.title?.trim() || fileName.replace(/\.[^.]+$/, '') || 'Untitled Guitar Pro file';
   return buildTrackChoices({
     song,
@@ -327,8 +334,13 @@ interface AlphaTabVoice {
 }
 
 interface AlphaTabBeat {
-  absolutePlaybackStart: number;
+  /** Where the beat is written, before grace notes take time from it. */
+  absoluteDisplayStart: number;
+  /** 0 for grace notes. */
+  displayDuration: number;
   playbackDuration: number;
+  /** 0 for a normal beat and 1 for a grace note on the beat. */
+  graceType: number;
   vibrato: number;
   tap: boolean;
   hasWhammyBar: boolean;
@@ -369,9 +381,9 @@ interface AlphaTabNote {
   trillSpeed: number;
 }
 
-function readAlphaTabSong(score: AlphaTabScore, tempo: number): GpSong {
+function readAlphaTabSong(score: AlphaTabScore, tempo: number, storedGraceTicks: Map<object, number>): GpSong {
   const warnings: string[] = [];
-  const tracks = score.tracks.map((track) => readAlphaTabTrack(track, warnings));
+  const tracks = score.tracks.map((track) => readAlphaTabTrack(track, warnings, storedGraceTicks));
   const lastBar = score.masterBars[score.masterBars.length - 1];
 
   return {
@@ -421,28 +433,49 @@ function getAlphaTabTimeSignatures(masterBars: AlphaTabMasterBar[]): TabTimeSign
     : [{ measure: 1, numerator: 4, denominator: 4 }];
 }
 
-function readAlphaTabTrack(track: AlphaTabTrack, warnings: string[]): GpTrack {
+function readAlphaTabTrack(
+  track: AlphaTabTrack,
+  warnings: string[],
+  storedGraceTicks: Map<object, number>,
+): GpTrack {
   const staff = track.staves.find((candidate) => candidate.tuning.length >= 4) ?? track.staves[0];
   const tuningValues = staff?.tuning.slice(0, 7) ?? standardTuningValues();
-  const notes: GpNote[] = [];
+  const notesByVoice: GpNote[][] = [];
   const notesBySource = new Map<AlphaTabNote, GpNote>();
 
   staff?.bars.forEach((bar) => {
-    bar.voices.forEach((voice) => {
-      voice.beats.forEach((beat, beatIndex) => {
+    bar.voices.forEach((voice, voiceIndex) => {
+      const notes = (notesByVoice[voiceIndex] ??= []);
+      let beatNumber = 0;
+      let graceTicks = 0;
+      voice.beats.forEach((beat) => {
+        const isGrace = beat.graceType !== 0;
+        // GP5 grace notes belong to one note each, so those of a chord sound together.
+        const storedTicks = storedGraceTicks.get(beat);
+        const isWithPreviousGrace = storedTicks !== undefined && graceTicks > 0;
+        if (!isWithPreviousGrace) beatNumber += 1;
+        const grace = isGrace
+          ? {
+            offsetTicks: storedTicks === undefined ? graceTicks : 0,
+            ticks: storedTicks ?? beat.playbackDuration,
+            isOnBeat: beat.graceType === ALPHATAB_GRACE_ON_BEAT,
+          }
+          : undefined;
+        graceTicks = isGrace ? graceTicks + beat.playbackDuration : 0;
+        const startTick = beat.absoluteDisplayStart;
+        const endTick = startTick + beat.displayDuration;
         beat.notes.forEach((note) => {
           if (tuningValues.length !== 6) return;
           const string = alphaTabStringToTabRebelString(note.string, tuningValues.length);
           if (!string || (!note.isDead && (note.fret < 0 || note.fret >= 100))) return;
 
-          const endTick = beat.absolutePlaybackStart + beat.playbackDuration;
           const tiedNote = note.isTieDestination && note.tieOrigin
             ? notesBySource.get(note.tieOrigin)
             : undefined;
           const effects = readAlphaTabNoteEffects(note, beat);
           if (tiedNote) {
             tiedNote.endTick = Math.max(tiedNote.endTick, endTick);
-            addNoteEffects(tiedNote, effects, beat.absolutePlaybackStart, endTick);
+            addNoteEffects(tiedNote, effects, startTick, endTick);
             notesBySource.set(note, tiedNote);
             return;
           }
@@ -450,12 +483,13 @@ function readAlphaTabTrack(track: AlphaTabTrack, warnings: string[]): GpTrack {
           const importedNote: GpNote = {
             string,
             fret: note.isDead ? DEAD_NOTE_FRET : note.fret,
-            startTick: beat.absolutePlaybackStart,
+            startTick,
             endTick,
             measure: bar.index + 1,
-            beat: beatIndex + 1,
+            beat: beatNumber,
+            ...(grace ? { grace } : {}),
           };
-          addNoteEffects(importedNote, effects, importedNote.startTick, endTick);
+          addNoteEffects(importedNote, effects, startTick, endTick);
           notes.push(importedNote);
           notesBySource.set(note, importedNote);
         });
@@ -471,6 +505,8 @@ function readAlphaTabTrack(track: AlphaTabTrack, warnings: string[]): GpTrack {
     }
   });
 
+  notesByVoice.forEach(placeGraceNotes);
+
   if (track.staves.length > 1) {
     addWarning(warnings, 'Only the first compatible staff from multi-staff Guitar Pro tracks is imported.');
   }
@@ -482,7 +518,7 @@ function readAlphaTabTrack(track: AlphaTabTrack, warnings: string[]): GpTrack {
     tuningValues,
     capo: Math.max(0, staff?.capo ?? 0),
     instrumentProgram: track.playbackInfo.program,
-    notes,
+    notes: notesByVoice.flat(),
   };
 }
 
@@ -640,7 +676,10 @@ function readGuitarProSong(buffer: ArrayBuffer, version: GuitarProVersion): GpSo
     measureStartTick += writtenTicks || measureTicks[measure];
     barStartTicks.push(measureStartTick);
   }
-  tracks.forEach((track) => linkNextNotes(track.notes));
+  tracks.forEach((track) => {
+    linkNextNotes(track.notes);
+    placeGraceNotes(track.notes);
+  });
 
   return {
     title: info.title,
@@ -776,9 +815,12 @@ function readMeasure(context: MeasureContext): number {
   const beatCount = Math.max(0, context.reader.readInt());
   let tick = context.measureStartTick;
   let hasWrittenBeat = false;
+  let beatNumber = 1;
   for (let beat = 0; beat < beatCount; beat += 1) {
-    const { durationTicks, isPlaceholder } = readBeat(context, tick, beat + 1);
+    const { durationTicks, isPlaceholder, hasGraceNotes } = readBeat(context, tick, beatNumber);
     tick += durationTicks;
+    // Grace notes count as a beat of their own.
+    beatNumber += hasGraceNotes ? 2 : 1;
     if (!isPlaceholder) hasWrittenBeat = true;
   }
   return hasWrittenBeat ? tick - context.measureStartTick : 0;
@@ -788,7 +830,7 @@ function readBeat(
   { reader, track, tempoChanges, measure, warnings, extension }: MeasureContext,
   startTick: number,
   beat: number,
-): { durationTicks: number; isPlaceholder: boolean } {
+): { durationTicks: number; isPlaceholder: boolean; hasGraceNotes: boolean } {
   const flags = reader.readUnsignedByte();
   const isPlaceholder = (flags & 0x40) !== 0 && reader.readUnsignedByte() === 0;
   const durationTicks = readDurationTicks(reader, flags);
@@ -805,12 +847,14 @@ function readBeat(
     if (bpm > 0) tempoChanges.push({ tick: startTick, bpm });
   }
 
+  let hasGraceNotes = false;
+  const beatNotes: GpNote[] = [];
   const stringFlags = reader.readUnsignedByte();
   for (let bit = 6; bit >= 0; bit -= 1) {
     const fileStringNumber = 6 - bit + 1;
     if ((stringFlags & (1 << bit)) === 0 || fileStringNumber > track.tuningValues.length) continue;
 
-    const { fret, isTied, effects: noteEffects } = readNote(reader, extension);
+    const { fret, isTied, effects: noteEffects, grace } = readNote(reader, extension);
     if (track.tuningValues.length !== 6) continue;
 
     const effects: GpNoteEffects = {
@@ -822,6 +866,20 @@ function readBeat(
     };
     const string = fileStringNumber as StringNumber;
     const endTick = startTick + durationTicks;
+    if (grace) {
+      const graceNote: GpNote = {
+        string,
+        fret: grace.fret,
+        startTick,
+        endTick: startTick,
+        measure,
+        beat,
+        grace: { offsetTicks: 0, ticks: grace.ticks, isOnBeat: false },
+      };
+      addNoteEffects(graceNote, { bend: [], leadsTo: grace.leadsTo }, startTick, startTick);
+      hasGraceNotes = true;
+      track.notes.push(graceNote);
+    }
     if (isTied) {
       const tiedNote = findPreviousNote(track, string);
       if (tiedNote) {
@@ -832,10 +890,12 @@ function readBeat(
     }
     const note: GpNote = { string, fret, startTick, endTick, measure, beat };
     addNoteEffects(note, effects, startTick, endTick);
+    beatNotes.push(note);
     track.notes.push(note);
   }
+  if (hasGraceNotes) beatNotes.forEach((note) => { note.beat += 1; });
 
-  return { durationTicks, isPlaceholder };
+  return { durationTicks, isPlaceholder, hasGraceNotes };
 }
 
 function readDurationTicks(reader: BinaryReader, flags: number): number {
@@ -854,17 +914,19 @@ function readDurationTicks(reader: BinaryReader, flags: number): number {
 function readNote(
   reader: BinaryReader,
   extension: GuitarProExtension,
-): { fret: number; isTied: boolean; effects: GpNoteEffects } {
+): { fret: number; isTied: boolean; effects: GpNoteEffects; grace?: LegacyGrace } {
   const flags = reader.readUnsignedByte();
   const noteType = (flags & 0x20) !== 0 ? reader.readUnsignedByte() : 0;
   if ((flags & 0x01) !== 0) reader.skip(2);
   if ((flags & 0x10) !== 0) reader.readByte();
   const fret = (flags & 0x20) !== 0 ? reader.readByte() : 0;
   if ((flags & 0x80) !== 0) reader.skip(2);
-  const effects = (flags & 0x08) !== 0 ? readNoteEffects(reader, extension, fret) : NO_NOTE_EFFECTS;
+  const { grace, ...effects }: LegacyNoteEffects = (flags & 0x08) !== 0
+    ? readNoteEffects(reader, extension, fret)
+    : NO_NOTE_EFFECTS;
 
-  if (noteType === 0x03) return { fret: DEAD_NOTE_FRET, isTied: false, effects };
-  return { fret: fret >= 0 && fret < 100 ? fret : 0, isTied: noteType === 0x02, effects };
+  if (noteType === 0x03) return { fret: DEAD_NOTE_FRET, isTied: false, effects, grace };
+  return { fret: fret >= 0 && fret < 100 ? fret : 0, isTied: noteType === 0x02, effects, grace };
 }
 
 function readChord(reader: BinaryReader, extension: GuitarProExtension): void {
@@ -889,6 +951,16 @@ function readChord(reader: BinaryReader, extension: GuitarProExtension): void {
     for (let index = 0; index < fretCount; index += 1) reader.readInt();
     reader.skip(extension === 'gp4' ? 32 : 36);
   }
+}
+
+interface LegacyGrace {
+  fret: number;
+  leadsTo: GpNoteEffects['leadsTo'];
+  ticks: number;
+}
+
+interface LegacyNoteEffects extends GpNoteEffects {
+  grace?: LegacyGrace;
 }
 
 interface BeatEffects {
@@ -935,11 +1007,11 @@ function readLegacyHarmonic(code: number, fret: number): GpHarmonic | undefined 
   return harmonic && getFrettedHarmonic(harmonic.type, harmonic.touchedFret);
 }
 
-function readNoteEffects(reader: BinaryReader, extension: GuitarProExtension, fret: number): GpNoteEffects {
+function readNoteEffects(reader: BinaryReader, extension: GuitarProExtension, fret: number): LegacyNoteEffects {
   const flags1 = reader.readUnsignedByte();
   const flags2 = extension === 'gp4' ? reader.readUnsignedByte() : 0;
   const bend = (flags1 & 0x01) !== 0 ? readBendLikeEffect(reader) : [];
-  if ((flags1 & 0x10) !== 0) reader.skip(4);
+  const grace = (flags1 & 0x10) !== 0 ? readGrace(reader) : undefined;
   if ((flags2 & 0x04) !== 0) reader.readUnsignedByte();
   const slide = (flags2 & 0x08) !== 0 ? reader.readByte() : 0;
   const harmonicCode = (flags2 & 0x10) !== 0 ? reader.readByte() : 0;
@@ -959,7 +1031,16 @@ function readNoteEffects(reader: BinaryReader, extension: GuitarProExtension, fr
     harmonic: readLegacyHarmonic(harmonicCode, fret),
     isPalmMuted: (flags2 & 0x02) !== 0,
     trill,
+    grace,
   };
+}
+
+function readGrace(reader: BinaryReader): LegacyGrace {
+  const fret = reader.readByte();
+  reader.readByte(); // loudness
+  const leadsTo = LEGACY_GRACE_LEADS[reader.readByte()];
+  const ticks = getGraceTicks(reader.readUnsignedByte());
+  return { fret: fret >= 0 && fret < 100 ? fret : DEAD_NOTE_FRET, leadsTo, ticks };
 }
 
 function readBendLikeEffect(reader: BinaryReader): GpNoteEffects['bend'] {
@@ -1060,7 +1141,8 @@ function renderTab(
     const widths = widthsByMeasure.get(note.measure) ?? new Map<number, number>();
     // Tremolo bar marks are printed above the strings and must not run into each other.
     const markLength = techniques.find(({ type }) => type === 'tremolo-bar')?.symbol.length ?? 0;
-    const width = Math.max(MIN_NOTE_COLUMNS, fretText.length + suffix.length + 1, markLength + 1);
+    // Grace notes stand close to their main note, as in 5h7.
+    const width = Math.max(note.grace ? 0 : MIN_NOTE_COLUMNS, fretText.length + suffix.length + 1, markLength + 1);
     widths.set(note.startTick, Math.max(widths.get(note.startTick) ?? 0, width));
     widthsByMeasure.set(note.measure, widths);
   });

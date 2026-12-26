@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.6 - 2026-12-26
+
+For Guitar Pro songs already in your library, import the file again and press **Save to library** to get their grace notes with the right timing.
+
+### Added
+
+- Grace notes in GP3 and GP4 files are imported and play just before their main note. In the tab they stand close to it, as in `5h7` or `5-7`. Grace notes in newer Guitar Pro files are drawn the same way.
+- Grace notes in GP3, GP4, and GP5 files play at the length stored in the file: a 32nd, 24th, or 16th note.
+
+### Fixed
+
+- A grace note on the first beat of a newer Guitar Pro file plays before its main note, instead of at the same moment.
+- A grace note after a very short note in a newer Guitar Pro file no longer hides one of the two in the tab.
+- Grace notes on a chord in GP5 files play together, instead of one after another.
+- On Clean Electric, the first note played after opening the app is no longer cut short. A grace note there could go missing.
+
+### Known gaps
+
+- A single grace note in a GPX or GP file always lasts a 32nd note, and each one is shorter when there are several in a row. Grace notes that bend into the main note play without the bend.
+
 ## 0.1.5 - 2026-12-26
 
 For Guitar Pro songs already in your library, import the file again and press **Save to library** to get their palm muting, tapping, trills, and tremolo bar moves.

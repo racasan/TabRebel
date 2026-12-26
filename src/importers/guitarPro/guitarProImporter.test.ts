@@ -507,6 +507,121 @@ describe('guitarProImporter', () => {
       expect(tab.tracks[0].notes[3].pitchCurve?.filter(([position]) => position === 0.25)).toEqual([[0.25, 0], [0.25, 3]]);
     });
 
+    describe('grace notes', () => {
+      const parseBeats = (version: 'gp3' | 'gp4', beats: SyntheticGpBeatSpec[], fileName = `grace.${version}`) => parseGuitarProTab(
+        buildSyntheticGuitarProBinary({ version, title: 'Grace', tracks: [{ name: 'Guitar', program: 27, measures: [beats] }] }),
+        fileName,
+      );
+      const single = (...notes: Array<Omit<SyntheticGpNoteSpec, 'string'>>): SyntheticGpBeatSpec[] => notes.map((note) => ({ notes: [{ string: 1, ...note }] }));
+      const getTimes = (tab: Awaited<ReturnType<typeof parseGuitarProTab>>) => tab.tracks[0].notes.map(
+        ({ fret, startMs, durationMs }) => [fret, startMs, startMs + durationMs],
+      );
+
+      const cases: Array<{ name: string; beats: SyntheticGpBeatSpec[]; line: string; times: number[][] }> = [
+        { name: 'a hammered grace note', beats: single({ fret: 3 }, { fret: 7, grace: [5, 3] }), line: 'e|---3---5h7---|', times: [[3, 0, 438], [5, 438, 500], [7, 500, 1000]] },
+        { name: 'a sliding grace note', beats: single({ fret: 3 }, { fret: 7, grace: [9, 1] }), line: 'e|---3---9\\7---|', times: [[3, 0, 438], [9, 438, 500], [7, 500, 1000]] },
+        { name: 'a plain grace note', beats: single({ fret: 3 }, { fret: 7, grace: [12, 0] }), line: 'e|---3---12-7---|', times: [[3, 0, 438], [12, 438, 500], [7, 500, 1000]] },
+        { name: 'a muted grace note', beats: single({ fret: 3 }, { fret: 7, grace: [-1, 0] }), line: 'e|---3---x-7---|', times: [[3, 0, 438], [-1, 438, 500], [7, 500, 1000]] },
+        { name: 'a grace note before a muted note', beats: single({ fret: 3 }, { fret: 0, dead: true, grace: [5, 0] }), line: 'e|---3---5-x---|', times: [[3, 0, 438], [5, 438, 500], [-1, 500, 1000]] },
+        { name: 'a grace note on the first beat, which delays that beat', beats: single({ fret: 7, grace: [5, 3] }, { fret: 3 }), line: 'e|---5h7---3---|', times: [[5, 0, 63], [7, 63, 500], [3, 500, 1000]] },
+        { name: 'grace notes on a chord, which sound together', beats: [{ notes: [{ string: 1, fret: 3 }] }, { notes: [{ string: 1, fret: 7, grace: [5, 3] }, { string: 2, fret: 8, grace: [6, 3] }, { string: 3, fret: 7 }] }], line: 'e|---3---5h7---|', times: [[3, 0, 438], [5, 438, 500], [6, 438, 500], [7, 500, 1000], [8, 500, 1000], [7, 500, 1000]] },
+        { name: 'a grace note that is also reached by a hammer-on', beats: single({ fret: 3, hammerPull: true }, { fret: 7, grace: [5, 3] }), line: 'e|---3--h5h7---|', times: [[3, 0, 438], [5, 438, 500], [7, 500, 1000]] },
+        { name: 'a grace note after a note held by a tie', beats: single({ fret: 3 }, { fret: 0, tied: true }, { fret: 7, grace: [5, 0] }), line: 'e|---3---5-7---|', times: [[3, 0, 938], [5, 938, 1000], [7, 1000, 1500]] },
+      ];
+
+      it.each(cases.flatMap((entry) => [{ ...entry, version: 'gp3' as const }, { ...entry, version: 'gp4' as const }]))(
+        'reads $name from $version the way newer files are read',
+        async ({ version, beats, line, times }) => {
+          const tab = await parseBeats(version, beats);
+          expect(topLine(tab)).toBe(line);
+          expect(getTimes(tab)).toEqual(times);
+          const reference = await parseBeats(version, beats, 'grace.gp5');
+          expect(tab.tracks[0].notes).toEqual(reference.tracks[0].notes);
+          expect(tab.tabText).toBe(reference.tabText);
+        },
+      );
+
+      it.each([
+        { length: 1, name: 'a 32nd', startMs: 438 },
+        { length: 2, name: 'a 24th', startMs: 417 },
+        { length: 3, name: 'a 16th', startMs: 375 },
+        { length: 0, name: 'an unknown length as a 32nd', startMs: 438 },
+      ])('plays $name note for the stored length $length', async ({ length, startMs }) => {
+        const beats = single({ fret: 3 }, { fret: 7, grace: [5, 3, length] });
+        for (const [version, fileName] of [['gp3', 'a.gp3'], ['gp4', 'a.gp4'], ['gp4', 'a.gp5']] as const) {
+          expect(getTimes(await parseBeats(version, beats, fileName))).toEqual([[3, 0, startMs], [5, startMs, 500], [7, 500, 1000]]);
+        }
+      });
+
+      it('starts grace notes on a chord together with the longest one', async () => {
+        const beats: SyntheticGpBeatSpec[] = [
+          { notes: [{ string: 1, fret: 3 }] },
+          { notes: [{ string: 1, fret: 7, grace: [5, 3, 1] }, { string: 2, fret: 8, grace: [6, 3, 3] }] },
+        ];
+        for (const fileName of ['chord.gp4', 'chord.gp5']) {
+          expect(getTimes(await parseBeats('gp4', beats, fileName))).toEqual([[3, 0, 375], [5, 375, 500], [6, 375, 500], [7, 500, 1000], [8, 500, 1000]]);
+        }
+      });
+
+      it('leaves the reader of alphaTab as it was', async () => {
+        const [reader] = alphaTab.Environment.buildImporters().filter((candidate) => 'readGrace' in candidate).map((importer) => Object.getPrototypeOf(importer));
+        expect(reader).toBeDefined();
+        const { readGrace } = reader;
+        await parseBeats('gp4', single({ fret: 3 }, { fret: 7, grace: [5, 3] }), 'a.gp5');
+        await expect(parseGuitarProTab(new ArrayBuffer(8), 'broken.gp5')).rejects.toThrow();
+        expect(reader.readGrace).toBe(readGrace);
+      });
+
+      it('times grace notes like the player in alphaTab', () => {
+        const buffer = buildSyntheticGuitarProBinary({
+          version: 'gp4',
+          title: 'Grace',
+          tracks: [{ name: 'Guitar', program: 27, measures: [single({ fret: 3 }, { fret: 7, grace: [5, 3] }), single({ fret: 7, grace: [5, 1] })] }],
+        });
+        const { beats } = alphaTab.importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(buffer)).tracks[0].staves[0].bars[0].voices[0];
+        // A quarter note is 960 ticks and lasts 500 ms.
+        expect(beats.map((beat) => [beat.absolutePlaybackStart, beat.playbackDuration])).toEqual([[0, 840], [840, 120], [960, 840]]);
+      });
+
+      it('names the grace note and the way into the main note', async () => {
+        const { notes } = (await parseBeats('gp4', single({ fret: 3 }, { fret: 7, grace: [5, 3], vibrato: true }))).tracks[0];
+        expect(notes.map((note) => note.techniques)).toEqual([
+          undefined,
+          [{ type: 'grace-note', symbol: 'g' }],
+          [{ type: 'hammer-on', symbol: 'h', fromFret: 5 }, { type: 'vibrato', symbol: '~' }],
+        ]);
+      });
+
+      it('keeps half of a very short note before a grace note', async () => {
+        const beats: SyntheticGpBeatSpec[] = [
+          { notes: [{ string: 1, fret: 3 }] },
+          { durationByte: 3, notes: [{ string: 1, fret: 5 }] },
+          { notes: [{ string: 1, fret: 9, grace: [7, 0] }] },
+        ];
+        for (const fileName of ['short.gp4', 'short.gp5']) {
+          const tab = await parseBeats('gp4', beats, fileName);
+          expect(tab.tracks[0].notes.map(({ startMs }) => startMs)).toEqual([0, 500, 531, 563]);
+          expect(topLine(tab)).toBe('e|---3---5---7-9---|');
+        }
+      });
+
+      it('keeps bends and bar moves inside a note that a grace note shortens', async () => {
+        const [note] = (await parseBeats('gp4', [
+          { bar: [[0, 0], [60, -100]], notes: [{ string: 1, fret: 7, bend: fullBend }] },
+          { notes: [{ string: 1, fret: 5, grace: [3, 0] }] },
+        ])).tracks[0].notes;
+        expect(note.pitchCurve).toEqual([[0, 0], [0.5, 1], [1, 0]]);
+      });
+
+      it('plays several grace notes one after another, before or on the beat', async () => {
+        const before = await parseTex('3.1.4 5.1.32{gr} 7.1.32{gr} 9.1.4');
+        expect(topLine(before)).toBe('e|---3---5-7-9---|');
+        expect(getTimes(before).map(([fret, startMs]) => [fret, startMs])).toEqual([[3, 0], [5, 438], [7, 469], [9, 500]]);
+        const onBeat = await parseTex('3.1.4 5.1.32{gr ob} 7.1.4 9.1.4');
+        expect(getTimes(onBeat)).toEqual([[3, 0, 500], [5, 500, 563], [7, 563, 1000], [9, 1000, 1500]]);
+      });
+    });
+
     describe('tremolo bar', () => {
       const dive: SyntheticGpBeatSpec['bar'] = [[0, 0], [60, -600]];
       const parseBeats = (version: 'gp3' | 'gp4', beats: SyntheticGpBeatSpec[], fileName = `bar.${version}`) => parseGuitarProTab(

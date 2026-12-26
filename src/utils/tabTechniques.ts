@@ -20,6 +20,7 @@ const TECHNIQUE_LABELS: Record<TabTechnique['type'], string> = {
   'palm-mute': 'Palm mute',
   trill: 'Trill',
   'tremolo-bar': 'Tremolo bar',
+  'grace-note': 'Grace note',
 };
 
 const TECHNIQUE_MARKERS: Partial<Record<TabTechnique['type'], string>> = {

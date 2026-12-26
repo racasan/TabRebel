@@ -68,6 +68,8 @@ export interface SoundFontStep {
   totalTicks: number;
 }
 
+const SILENT_STEP: SoundFontStep = { bank: FREEPATS_BANK, notes: [], program: FREEPATS_PROGRAM, totalTicks: 1 };
+
 type AlphaTabModule = typeof import('@coderline/alphatab');
 
 export function getNoteMidiKey(
@@ -306,6 +308,10 @@ class FreePatsPlayer {
       api.playerReady.on(() => {
         if (attemptId !== this.attemptId) return;
         this.clearLoadTimeout();
+        if (this.status === 'loading') {
+          // alphaTab loads its audio worklet on the first play, which would cut off the first note.
+          api.player?.playOneTimeMidiFile(createSoundFontMidiFile(alphaTab, SILENT_STEP));
+        }
         this.setStatus('ready');
       });
       api.soundFontLoaded.on(() => {
