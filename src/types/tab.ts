@@ -2,7 +2,7 @@ export type StringNumber = 1 | 2 | 3 | 4 | 5 | 6;
 
 export type SourceFormat = 'ascii' | 'guitar-pro';
 
-export type TempoSource = 'detected' | 'default' | 'imported' | 'manual';
+export type TempoSource = 'detected' | 'default' | 'imported';
 
 export type ViewMode = 'normal' | 'tabrebel';
 
@@ -38,6 +38,12 @@ export interface TabTimeSignature {
   denominator: number;
 }
 
+/** A mid-song tempo, applying from startMs until the next change. */
+export interface TabTempoChange {
+  startMs: number;
+  bpm: number;
+}
+
 export interface TabNoteEvent {
   id: string;
   trackId: string;
@@ -57,6 +63,8 @@ export interface TabTrack {
   name: string;
   tuning: string[];
   tuningMidi?: number[];
+  /** Capo fret from the source file; note frets are relative to it. */
+  capo?: number;
   stringCount: 6;
   notes: TabNoteEvent[];
 }
@@ -90,13 +98,12 @@ export interface ImportedTab {
   artist?: string;
   sourceFileName: string;
   sourceFormat: SourceFormat;
-  originalText: string;
-  flippedText: string;
   tabText: string;
   flippedTabText: string;
   supplementalText: string;
   tempo: TempoInfo;
   timeSignatures?: TabTimeSignature[];
+  tempoChanges?: TabTempoChange[];
   tracks: TabTrack[];
   blocks: TabBlock[];
   chordDiagrams: ChordDiagram[];
@@ -110,7 +117,6 @@ export interface SavedLoop {
   startStepIndex: number;
   endStepIndex: number;
   createdAt: string;
-  marqueeNoteIds?: string[];
 }
 
 export interface PracticeHistoryEntry {

@@ -40,16 +40,31 @@ function intersectsDisplay(
   return overlapWidth >= MIN_VISIBLE_PIXELS && overlapHeight >= MIN_VISIBLE_PIXELS;
 }
 
+function findSavedDisplay(
+  { x, y, width, height }: Partial<WindowBounds>,
+  displays: DisplayBounds[],
+): DisplayBounds | undefined {
+  if (!isFiniteInteger(x) || !isFiniteInteger(y) || !isFiniteInteger(width) || !isFiniteInteger(height)) {
+    return undefined;
+  }
+  const centerX = x + width / 2;
+  const centerY = y + height / 2;
+  return displays.find((display) => (
+    centerX >= display.x && centerX < display.x + display.width
+    && centerY >= display.y && centerY < display.y + display.height
+  ));
+}
+
 export function normalizeWindowBounds(value: unknown, displays: DisplayBounds[]): WindowBounds {
-  const primaryDisplay = displays[0] ?? {
+  const candidate = typeof value === 'object' && value !== null ? value as Partial<WindowBounds> : {};
+  const targetDisplay = findSavedDisplay(candidate, displays) ?? displays[0] ?? {
     x: 0,
     y: 0,
     width: DEFAULT_WINDOW_BOUNDS.width,
     height: DEFAULT_WINDOW_BOUNDS.height,
   };
-  const candidate = typeof value === 'object' && value !== null ? value as Partial<WindowBounds> : {};
-  const maximumWidth = Math.max(1, primaryDisplay.width);
-  const maximumHeight = Math.max(1, primaryDisplay.height);
+  const maximumWidth = Math.max(1, targetDisplay.width);
+  const maximumHeight = Math.max(1, targetDisplay.height);
   const minimumWidth = Math.min(MIN_WIDTH, maximumWidth);
   const minimumHeight = Math.min(MIN_HEIGHT, maximumHeight);
   const width = clamp(

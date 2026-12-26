@@ -1,5 +1,11 @@
 import type { TabNoteEvent } from '../types/tab';
-import { getNoteDurationSeconds, getNoteStartOffsetSeconds, getPlayableAudioNotes, getStringOpenMidi } from './noteAudio';
+import {
+  getNaturalHarmonicShift,
+  getNoteDurationSeconds,
+  getNoteStartOffsetSeconds,
+  getPlayableAudioNotes,
+  getStringOpenMidi,
+} from './noteAudio';
 import freePatsLicenseUrl from '../assets/soundfonts/freepats-clean/cc0.txt?url&no-inline';
 import freePatsModificationNotesUrl from '../assets/soundfonts/freepats-clean/TABREBEL-NOTES.txt?url&no-inline';
 import freePatsReadmeUrl from '../assets/soundfonts/freepats-clean/readme.txt?url&no-inline';
@@ -46,11 +52,15 @@ export interface SoundFontStep {
 type AlphaTabModule = typeof import('@coderline/alphatab');
 
 export function getNoteMidiKey(
-  note: Pick<TabNoteEvent, 'string' | 'fret'>,
+  note: Pick<TabNoteEvent, 'string' | 'fret' | 'techniques'>,
   tuningMidi?: readonly number[],
   pitchShiftSemitones = 0,
 ): number {
-  return Math.min(127, Math.max(0, getStringOpenMidi(note.string, tuningMidi) + note.fret + pitchShiftSemitones));
+  const key = getStringOpenMidi(note.string, tuningMidi)
+    + note.fret
+    + pitchShiftSemitones
+    + getNaturalHarmonicShift(note);
+  return Math.min(127, Math.max(0, key));
 }
 
 export function getSoundFontMasterVolume(volume: number): number {

@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { Library, Star } from 'lucide-react';
 import { getPracticeLibrarySections } from '../storage/libraryOrganization';
 import type { LibraryItem } from '../types/tab';
@@ -43,7 +44,7 @@ export function SavedTabsModule({
   onManageLibrary,
   onOpen,
 }: SavedTabsModuleProps) {
-  const sections = getPracticeLibrarySections(items);
+  const sections = useMemo(() => getPracticeLibrarySections(items), [items]);
 
   return (
     <section className="panel saved-tabs-panel" data-module-id="saved-tabs">

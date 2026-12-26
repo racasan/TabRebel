@@ -20,14 +20,11 @@ export interface TinyLoopRangeInput {
   preset: TinyLoopPreset;
   currentStepIndex: number;
   steps: PlaybackStep[];
-  visualBarBoundaryColumns?: number[];
 }
 
 export interface TinyLoopTimelineIndex {
-  readonly stepColumns: readonly (number | null)[];
   readonly stepCount: number;
   readonly stepMeasures: readonly (number | null)[];
-  readonly visualBarBoundaryColumns: readonly number[];
 }
 
 const PRESET_BAR_COUNTS: Record<Exclude<TinyLoopPreset, 'section'>, number> = {
@@ -42,26 +39,18 @@ export function getTinyLoopRange({
   preset,
   currentStepIndex,
   steps,
-  visualBarBoundaryColumns,
 }: TinyLoopRangeInput): TinyLoopRange | null {
   return getTinyLoopRangeFromIndex({
     currentStepIndex,
-    index: buildTinyLoopTimelineIndex(steps, visualBarBoundaryColumns),
+    index: buildTinyLoopTimelineIndex(steps),
     preset,
   });
 }
 
-export function buildTinyLoopTimelineIndex(
-  steps: PlaybackStep[],
-  visualBarBoundaryColumns?: number[],
-): TinyLoopTimelineIndex {
+export function buildTinyLoopTimelineIndex(steps: PlaybackStep[]): TinyLoopTimelineIndex {
   return {
-    stepColumns: steps.map(getStepSourceColumn),
     stepCount: steps.length,
     stepMeasures: steps.map(getStepMeasure),
-    visualBarBoundaryColumns: [...new Set(visualBarBoundaryColumns ?? [])]
-      .filter(Number.isFinite)
-      .sort((a, b) => a - b),
   };
 }
 
@@ -78,14 +67,6 @@ export function getTinyLoopRangeFromIndex({
   if (preset === 'section') {
     return { startStepIndex: 0, endStepIndex: index.stepCount - 1, label: 'Full section' };
   }
-
-  const visualRange = getVisualLoopRange(
-    index,
-    currentStepIndex,
-    PRESET_BAR_COUNTS[preset],
-    preset,
-  );
-  if (visualRange) return visualRange;
 
   const measuredRange = getMeasuredLoopRange(
     index,
@@ -105,43 +86,6 @@ export function getTinyLoopRangeFromIndex({
     startStepIndex,
     endStepIndex,
     label: `${barCount}-bar loop`,
-  };
-}
-
-function getVisualLoopRange(
-  index: TinyLoopTimelineIndex,
-  currentStepIndex: number,
-  barCount: number,
-  preset: Exclude<TinyLoopPreset, 'section'>,
-): TinyLoopRange | null {
-  const boundaryColumns = index.visualBarBoundaryColumns;
-  if (!boundaryColumns || boundaryColumns.length < 2) return null;
-
-  const currentColumn = index.stepColumns[clampStep(currentStepIndex, index.stepCount)];
-  if (currentColumn === null) return null;
-
-  const currentBarIndex = boundaryColumns.findIndex((boundary, boundaryIndex) => (
-    boundaryIndex < boundaryColumns.length - 1 &&
-    currentColumn >= boundary &&
-    currentColumn < boundaryColumns[boundaryIndex + 1]
-  ));
-  if (currentBarIndex < 0) return null;
-
-  const endBoundaryIndex = Math.min(boundaryColumns.length - 1, currentBarIndex + barCount);
-  const startColumn = boundaryColumns[currentBarIndex];
-  const endColumn = boundaryColumns[endBoundaryIndex];
-  const indexes: number[] = [];
-  index.stepColumns.forEach((column, stepIndex) => {
-    if (column !== null && column >= startColumn && column < endColumn) {
-      indexes.push(stepIndex);
-    }
-  });
-  if (indexes.length === 0) return null;
-
-  return {
-    startStepIndex: indexes[0],
-    endStepIndex: indexes[indexes.length - 1],
-    label: getMeasuredLabel(preset, currentBarIndex + 1, endBoundaryIndex),
   };
 }
 
@@ -203,16 +147,6 @@ export function updateTinyLoopSelection(
   };
 }
 
-export function getTinyLoopStepLabel(step: PlaybackStep | undefined, stepIndex: number): string {
-  const note = step?.notes.find((candidate) => Number.isFinite(candidate.measure));
-  if (note?.measure === undefined) return `Step ${stepIndex + 1}`;
-
-  const beat = note.beat;
-  if (beat === undefined || !Number.isFinite(beat)) return `Bar ${note.measure}`;
-  const formattedBeat = Number.isInteger(beat) ? String(beat) : beat.toFixed(1).replace(/\.0$/, '');
-  return `Bar ${note.measure}, beat ${formattedBeat}`;
-}
-
 function getMeasuredLoopRange(
   index: TinyLoopTimelineIndex,
   currentStepIndex: number,
@@ -243,13 +177,6 @@ function getMeasuredLoopRange(
 function getStepMeasure(step: PlaybackStep | undefined): number | null {
   const measure = step?.notes.find((note) => Number.isFinite(note.measure))?.measure;
   return measure === undefined ? null : measure;
-}
-
-function getStepSourceColumn(step: PlaybackStep | undefined): number | null {
-  const columns = step?.notes
-    .map((note) => note.sourceColumn)
-    .filter(Number.isFinite) ?? [];
-  return columns.length === 0 ? null : Math.min(...columns);
 }
 
 function getMeasuredLabel(preset: Exclude<TinyLoopPreset, 'section'>, startMeasure: number, endMeasure: number): string {

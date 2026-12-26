@@ -2,10 +2,10 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  getBeatAccent,
   getMetronomeBeatDurationMs,
   getMetronomeVolumeGain,
   getNextMetronomeBeat,
+  getTempoAtStep,
   getTimeSignatureForMeasure,
   shouldPlayMetronome,
   useMetronomeClock,
@@ -13,13 +13,25 @@ import {
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-describe('getBeatAccent', () => {
-  it('marks every fourth step as the strong beat in 4/4', () => {
-    expect(getBeatAccent(0)).toBe('strong');
-    expect(getBeatAccent(1)).toBe('weak');
-    expect(getBeatAccent(2)).toBe('weak');
-    expect(getBeatAccent(3)).toBe('weak');
-    expect(getBeatAccent(4)).toBe('strong');
+describe('getTempoAtStep', () => {
+  const step = (startMs: number) => ({ id: `step-${startMs}`, startMs, notes: [] });
+  const tab = {
+    tempo: { bpm: 120, source: 'imported' as const },
+    tempoChanges: [{ startMs: 0, bpm: 120 }, { startMs: 1000, bpm: 60 }],
+  };
+
+  it('follows tempo changes in the song', () => {
+    expect(getTempoAtStep(tab, step(500), 120)).toBe(120);
+    expect(getTempoAtStep(tab, step(1000), 120)).toBe(60);
+  });
+
+  it('scales tempo changes with the practice tempo', () => {
+    expect(getTempoAtStep(tab, step(1000), 90)).toBe(45);
+  });
+
+  it('uses the practice tempo when the song has no tempo changes', () => {
+    expect(getTempoAtStep({ tempo: tab.tempo }, step(1000), 90)).toBe(90);
+    expect(getTempoAtStep(null, undefined, 90)).toBe(90);
   });
 });
 

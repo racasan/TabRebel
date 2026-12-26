@@ -1,9 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createLegacyAsciiTabId, parseAsciiTab } from '../parsing/asciiTab';
 import {
   deleteLibraryItem,
+  exportLibraryJson,
+  importLibraryJson,
   loadLibrary,
   saveLibraryItem,
+  takeLibraryLoadWarning,
   updateLibraryItemFavorite,
+  updateLibraryItemSavedLoops,
   updateLibraryItemSourceLocation,
 } from './libraryStore';
 import type { ImportedTab } from '../types/tab';
@@ -14,8 +19,6 @@ function makeTab(id: string, title: string): ImportedTab {
     title,
     sourceFileName: `${title}.txt`,
     sourceFormat: 'ascii',
-    originalText: 'e|--0--|\nB|-----|\nG|-----|\nD|-----|\nA|-----|\nE|-----|',
-    flippedText: 'E|-----|\nA|-----|\nD|-----|\nG|-----|\nB|-----|\ne|--0--|',
     tabText: 'e|--0--|\nB|-----|\nG|-----|\nD|-----|\nA|-----|\nE|-----|',
     flippedTabText: 'E|-----|\nA|-----|\nD|-----|\nG|-----|\nB|-----|\ne|--0--|',
     supplementalText: '',
@@ -194,5 +197,120 @@ describe('libraryStore', () => {
       error: { kind: 'serialization' },
     });
     expect(loadLibrary().map((item) => item.id)).toEqual(['tab-1']);
+  });
+});
+
+describe('libraryStore data safety', () => {
+  const riff = (fret: number) => [
+    `e|--${fret}h9--x--|`, 'B|--------|', 'G|--------|', 'D|--------|', 'A|--------|', 'E|--------|',
+  ].join('\n');
+  const loop = (id: string) => ({ id, name: id, startStepIndex: 0, endStepIndex: 1, createdAt: '2026-01-01T00:00:00.000Z' });
+
+  /** Drops the in-memory cache, so the next load reads what was really stored. */
+  function reloadFromStorage() {
+    const raw = localStorage.getItem('tabrebel.library.v1') ?? '[]';
+    localStorage.setItem('tabrebel.library.v1', `${raw} `);
+    return loadLibrary();
+  }
+
+  beforeEach(() => {
+    localStorage.clear();
+    takeLibraryLoadWarning();
+  });
+
+  it('keeps two pasted tabs of the same length as separate items', () => {
+    saveLibraryItem(parseAsciiTab(riff(5), 'Pasted tab.txt'), 120, 'normal', 'player', 0);
+    saveLibraryItem(parseAsciiTab(riff(7), 'Pasted tab.txt'), 120, 'normal', 'player', 0);
+
+    expect(reloadFromStorage().map((item) => item.tab.tracks[0].notes[0].fret)).toEqual([7, 5]);
+  });
+
+  it('stores tabs compactly and restores them unchanged', () => {
+    const text = Array.from({ length: 20 }, () => riff(5)).join('\n\n');
+    const tab = parseAsciiTab(text, 'song.txt');
+    saveLibraryItem(tab, 120, 'normal', 'player', 0);
+
+    const storedLength = localStorage.getItem('tabrebel.library.v1')?.length ?? 0;
+    expect(storedLength).toBeLessThan(JSON.stringify(tab).length / 2);
+
+    const withoutNoteIds = (value: ImportedTab) => ({
+      ...value,
+      tracks: value.tracks.map((track) => ({
+        ...track,
+        notes: track.notes.map(({ id: _id, ...note }) => note),
+      })),
+    });
+    const restored = reloadFromStorage()[0].tab;
+    expect(withoutNoteIds(restored)).toEqual(withoutNoteIds(tab));
+    expect(new Set(restored.tracks[0].notes.map((note) => note.id)).size).toBe(tab.tracks[0].notes.length);
+  });
+
+  it('loads libraries saved in the old format and moves them to content-based ids', () => {
+    const tab = parseAsciiTab(riff(5), 'Pasted tab.txt');
+    const legacyId = createLegacyAsciiTabId('Pasted tab.txt', riff(5));
+    localStorage.setItem('tabrebel.library.v1', JSON.stringify([{
+      id: legacyId,
+      title: 'Old',
+      savedLoops: [loop('kept')],
+      tab: { ...tab, id: legacyId, originalText: riff(5), flippedText: 'x', notes: tab.tracks[0].notes },
+    }]));
+
+    const [item] = loadLibrary();
+    expect(item.id).toBe(tab.id);
+    expect(item.tab).toEqual(tab);
+    expect(item.savedLoops).toHaveLength(1);
+  });
+
+  it('skips damaged items, keeps the readable ones, and leaves a recovery copy', () => {
+    saveLibraryItem(parseAsciiTab(riff(5), 'good.txt'), 120, 'normal', 'player', 0);
+    const [good] = JSON.parse(localStorage.getItem('tabrebel.library.v1') ?? '[]');
+    const damaged = { id: 'a', title: 'A', tab: {} };
+    const raw = JSON.stringify([damaged, { ...good, savedLoops: 'nope' }]);
+    localStorage.setItem('tabrebel.library.v1', raw);
+
+    const items = loadLibrary();
+    expect(items.map((item) => item.sourceFileName)).toEqual(['good.txt']);
+    expect(items[0].savedLoops).toBeUndefined();
+    expect(localStorage.getItem('tabrebel.library.v1.recovery')).toBe(JSON.stringify([damaged]));
+    expect(takeLibraryLoadWarning()).toContain('1 damaged saved tab was skipped.');
+    expect(takeLibraryLoadWarning()).toBeNull();
+  });
+
+  it('keeps a copy of an unreadable library before a new one replaces it', () => {
+    localStorage.setItem('tabrebel.library.v1', '{not-json');
+
+    expect(loadLibrary()).toEqual([]);
+    saveLibraryItem(parseAsciiTab(riff(5), 'new.txt'), 120, 'normal', 'player', 0);
+
+    expect(localStorage.getItem('tabrebel.library.v1.recovery')).toBe('{not-json');
+    expect(takeLibraryLoadWarning()).toContain('could not be read');
+  });
+
+  it('rejects a backup that contains only damaged items', () => {
+    const result = importLibraryJson(JSON.stringify({ items: [{ id: 'a', title: 'A', tab: {} }] }));
+
+    expect(result).toMatchObject({ ok: false, items: [], error: { kind: 'invalid-backup' } });
+  });
+
+  it('keeps newer local work and both sets of loops when restoring an older backup', () => {
+    vi.useFakeTimers({ now: new Date('2026-01-01T00:00:00.000Z') });
+    try {
+      const tab = parseAsciiTab(riff(5), 'song.txt');
+      saveLibraryItem(tab, 90, 'normal', 'player', 0);
+      updateLibraryItemSavedLoops(tab.id, [loop('old')]);
+      const backup = exportLibraryJson();
+
+      vi.setSystemTime(new Date('2026-02-01T00:00:00.000Z'));
+      saveLibraryItem(tab, 130, 'normal', 'player', 0);
+      updateLibraryItemSavedLoops(tab.id, [loop('new')]);
+
+      const result = importLibraryJson(backup);
+      expect(result.ok).toBe(true);
+      expect(result.items).toHaveLength(1);
+      expect(result.items[0].lastUsedTempo).toBe(130);
+      expect(result.items[0].savedLoops?.map((entry) => entry.id)).toEqual(['new', 'old']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

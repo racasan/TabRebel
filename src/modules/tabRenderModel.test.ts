@@ -17,12 +17,12 @@ describe('buildTabRenderModel', () => {
       viewMode: 'normal',
     });
 
-    expect(notes).toHaveLength(3_500);
-    expect(model.noteById.size).toBe(3_500);
-    const renderedCharacterCount = model.lines.reduce(
-      (total, line) => total + line.cells.length * (line.blockNumber ? 2 : 1),
-      0,
-    );
-    expect(renderedCharacterCount).toBeGreaterThan(25_000);
+    expect(notes).toHaveLength(4_200);
+    expect(model.noteById.size).toBe(4_200);
+    const renderedLines = model.lines.map((line) => line.cells.map((cell) => cell.text).join(''));
+    const cellCount = model.lines.reduce((total, line) => total + line.cells.length, 0);
+    expect(renderedLines.join('').length).toBeGreaterThan(100_000);
+    expect(tab.tabText.split('\n').map((line) => line.slice(2))).toEqual(renderedLines);
+    expect(cellCount).toBeLessThan(renderedLines.join('').length / 4);
   }, 10_000);
 });

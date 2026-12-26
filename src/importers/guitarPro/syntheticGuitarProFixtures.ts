@@ -9,6 +9,7 @@ export interface SyntheticGpNoteSpec {
 
 export interface SyntheticGpBeatSpec {
   durationByte?: number;
+  tempoChange?: number;
   notes: SyntheticGpNoteSpec[];
 }
 
@@ -16,6 +17,7 @@ export interface SyntheticGpTrackSpec {
   name: string;
   program: number;
   tuning?: number[];
+  capo?: number;
   measures: SyntheticGpBeatSpec[][];
 }
 
@@ -164,7 +166,7 @@ export function buildSyntheticGuitarProBinary(spec: SyntheticGpSongSpec): ArrayB
     writer.writeInt(index + 1); // primary channel (1-based)
     writer.writeInt(index + 1); // effects channel
     writer.writeInt(24); // frets
-    writer.writeInt(0); // capo
+    writer.writeInt(track.capo ?? 0);
     writer.writeZeros(4); // color
   });
 
@@ -174,8 +176,14 @@ export function buildSyntheticGuitarProBinary(spec: SyntheticGpSongSpec): ArrayB
       const beats = track.measures[measureIndex] ?? [{ notes: [] }];
       writer.writeInt(beats.length);
       for (const beat of beats) {
-        writer.writeUnsignedByte(0); // beat flags
+        writer.writeUnsignedByte(beat.tempoChange ? 0x10 : 0); // beat flags
         writer.writeByte(beat.durationByte ?? 0); // quarter note default
+        if (beat.tempoChange) {
+          for (let value = 0; value < 7; value += 1) writer.writeByte(-1); // unchanged mix values
+          writer.writeInt(beat.tempoChange);
+          writer.writeByte(0); // transition length
+          if (spec.version === 'gp4') writer.writeByte(0); // apply to all tracks
+        }
 
         let stringFlags = 0;
         const notesByBit = new Map<number, SyntheticGpNoteSpec>();
@@ -270,7 +278,7 @@ export function createSyntheticGp4SingleTrackBuffer(measureCount = 12): ArrayBuf
   const measures: SyntheticGpBeatSpec[][] = Array.from({ length: measureCount }, (_, measureIndex) => [
     { notes: [{ string: 6, fret: measureIndex % 12 }] },
     { notes: [{ string: 5, fret: (measureIndex + 2) % 12 }] },
-    { notes: [{ string: 4, fret: 0, dead: true }] }, // dead note must be excluded
+    { notes: [{ string: 4, fret: 0, dead: true }] },
     { notes: [{ string: 3, fret: (measureIndex + 4) % 12 }] },
     { notes: [{ string: 2, fret: (measureIndex + 5) % 12 }] },
     { notes: [{ string: 1, fret: (measureIndex + 7) % 12 }] },
@@ -293,7 +301,7 @@ export function createSyntheticGp4SingleTrackBuffer(measureCount = 12): ArrayBuf
 export function createSyntheticGp4MultiTrackBuffer(): ArrayBuffer {
   const rhythmMeasures: SyntheticGpBeatSpec[][] = Array.from({ length: 4 }, () => [
     { notes: [{ string: 6, fret: 3 }, { string: 5, fret: 5 }] },
-    { notes: [{ string: 6, fret: 0, dead: true }] }, // dead note excluded
+    { notes: [{ string: 6, fret: 0, dead: true }] },
     { notes: [{ string: 4, fret: 5 }] },
   ]);
   const harmonicsMeasures: SyntheticGpBeatSpec[][] = [
@@ -332,9 +340,7 @@ export function createSyntheticGp4MultiTrackBuffer(): ArrayBuffer {
 }
 
 export function createSyntheticAlphaTabGpBuffer(tempo = 128): ArrayBuffer {
-  const importer = new alphaTab.importer.AlphaTexImporter();
-  const settings = new alphaTab.Settings();
-  const tex = [
+  return buildAlphaTabGpBuffer([
     '\\title "Synthetic AlphaTab Study"',
     '\\artist "TabRebel Tests"',
     `\\tempo ${tempo}`,
@@ -342,7 +348,12 @@ export function createSyntheticAlphaTabGpBuffer(tempo = 128): ArrayBuffer {
     '\\tuning E4 B3 G3 D3 A2 E2',
     '.',
     '0.6 2.5 2.4 1.3 | 0.2 0.1 3.1 5.1',
-  ].join('\n');
+  ].join('\n'));
+}
+
+export function buildAlphaTabGpBuffer(tex: string): ArrayBuffer {
+  const importer = new alphaTab.importer.AlphaTexImporter();
+  const settings = new alphaTab.Settings();
   importer.initFromString(tex, settings);
   const score = importer.readScore();
   const exporter = new alphaTab.exporter.Gp7Exporter();

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bookmark, Library, Repeat, Trash2 } from 'lucide-react';
-import { getTimeSignatureForMeasure, shouldPlayMetronome } from '../audio/metronome';
+import { getTempoAtStep, getTimeSignatureForMeasure, shouldPlayMetronome } from '../audio/metronome';
 import type { GuitarNotePosition } from '../audio/guitarAudio';
 import type { PlaybackEngineState } from '../playback/playbackEngine';
 import {
@@ -26,7 +26,6 @@ import type {
   ViewMode,
 } from '../types/tab';
 import { getUpcomingOnionSkinNotes } from '../utils/tabHighlight';
-import { getTabVisualBarBoundaryColumns } from '../utils/tabGuides';
 import { usePlaybackKeyboardShortcuts } from '../utils/keyboardShortcuts';
 import { PracticeControlsModule as PracticeControlsPanel } from './PracticeControlsModule';
 import { TempoControlModule as TempoPanel } from './TempoControlModule';
@@ -55,7 +54,6 @@ export interface TinyLoopsPageProps {
   isLeftHanded?: boolean;
   neckOrientation: NeckOrientation;
   scaleRoot: ScaleRoot;
-  scaleType: ScaleType;
   viewMode: ViewMode;
   preset: TinyLoopPreset;
   selection: TinyLoopSelection | null;
@@ -121,7 +119,6 @@ export function TinyLoopsPage({
   isLeftHanded = false,
   neckOrientation,
   scaleRoot,
-  scaleType,
   viewMode,
   preset,
   selection,
@@ -167,17 +164,9 @@ export function TinyLoopsPage({
     getTempoPercent(currentTempo, importedTempo)
   ));
   const observedLoopCount = useRef(playback.completedLoopCount);
-  const visualBarBoundaryColumns = useMemo(
-    () => (
-      tab?.sourceFormat === 'guitar-pro'
-        ? getTabVisualBarBoundaryColumns(tab.tabText)
-        : undefined
-    ),
-    [tab?.sourceFormat, tab?.tabText],
-  );
   const tinyLoopTimelineIndex = useMemo(
-    () => buildTinyLoopTimelineIndex(playback.steps, visualBarBoundaryColumns),
-    [playback.steps, visualBarBoundaryColumns],
+    () => buildTinyLoopTimelineIndex(playback.steps),
+    [playback.steps],
   );
   const importedFallbackRange = useMemo(
     () => (
@@ -574,7 +563,7 @@ export function TinyLoopsPage({
         beatsPerMeasure: activeTimeSignature.numerator,
         resetKey: playback.transportRevision,
         running: playback.isCountingIn || playback.isPlaying,
-        tempo: currentTempo,
+        tempo: getTempoAtStep(tab, playback.steps[playback.currentStepIndex], currentTempo),
         volume: metronomeVolume,
       }}
       playback={playback}

@@ -5,7 +5,6 @@ import {
   createPresetLoopSelection,
   getTinyLoopRange,
   getTinyLoopRangeFromIndex,
-  getTinyLoopStepLabel,
   updateTinyLoopSelection,
   type TinyLoopPreset,
 } from './tinyLoops';
@@ -106,46 +105,6 @@ describe('getTinyLoopRange', () => {
     });
   });
 
-  it('prefers visible bar guides when imported measure metadata is too granular', () => {
-    const steps = Array.from({ length: 12 }, (_, index) => {
-      const playbackStep = step(index, index + 1, 1);
-      playbackStep.notes[0].sourceColumn = 5 + index * 4;
-      return playbackStep;
-    });
-    const visualBarBoundaryColumns = [1, 19, 35, 51];
-
-    expect(getTinyLoopRange({
-      preset: 'one-bar',
-      currentStepIndex: 0,
-      steps,
-      visualBarBoundaryColumns,
-    })).toEqual({
-      startStepIndex: 0,
-      endStepIndex: 3,
-      label: 'Bar 1',
-    });
-    expect(getTinyLoopRange({
-      preset: 'two-bar',
-      currentStepIndex: 0,
-      steps,
-      visualBarBoundaryColumns,
-    })).toEqual({
-      startStepIndex: 0,
-      endStepIndex: 7,
-      label: 'Bars 1-2',
-    });
-    expect(getTinyLoopRange({
-      preset: 'one-bar',
-      currentStepIndex: 5,
-      steps,
-      visualBarBoundaryColumns,
-    })).toEqual({
-      startStepIndex: 4,
-      endStepIndex: 7,
-      label: 'Bar 2',
-    });
-  });
-
   it('clamps end-of-song preset labels to the last available measure', () => {
     expect(getTinyLoopRange({ preset: 'two-bar', currentStepIndex: 7, steps: measuredSteps })).toEqual({
       startStepIndex: 6,
@@ -241,10 +200,5 @@ describe('getTinyLoopRange', () => {
       endStepIndex: 4_033,
       label: 'Full section',
     });
-  });
-
-  it('formats marker labels with bar and beat metadata when available', () => {
-    expect(getTinyLoopStepLabel(measuredSteps[3], 3)).toBe('Bar 2, beat 2');
-    expect(getTinyLoopStepLabel(step(0), 0)).toBe('Step 1');
   });
 });

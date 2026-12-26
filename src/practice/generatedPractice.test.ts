@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { clampBars, generatePracticeExercise } from './generatedPractice';
+import { SCALE_OPTIONS, SCALE_ROOTS } from '../components/guitarNeckModel';
 import type { StringNumber, TabNoteEvent } from '../types/tab';
 
 const OPEN_STRING_MIDI: Record<StringNumber, number> = {
@@ -86,6 +87,19 @@ describe('generatePracticeExercise', () => {
     expect(midiNotes.slice(0, 4).every((midi, index, notes) => index === 0 || midi > notes[index - 1])).toBe(true);
     expect(midiNotes[4]).toBe(midiNotes[2]);
     expect(midiNotes.slice(4, 8).every((midi, index, notes) => index === 0 || midi > notes[index - 1])).toBe(true);
+  });
+
+  it('keeps every third and four-note group rising in all keys and scales', () => {
+    for (const root of SCALE_ROOTS) {
+      for (const { id: scaleType } of SCALE_OPTIONS) {
+        for (const [mode, groupSize] of [['interval-thirds', 2], ['four-note-sequence', 4]] as const) {
+          const midi = generatePracticeExercise({ bars: 4, mode, root, scaleType, tempo: 120 }).notes.map(toMidi);
+          expect(midi).toHaveLength(32);
+          const isRising = midi.every((note, index) => index % groupSize === 0 || note > midi[index - 1]);
+          expect(isRising, `${root} ${scaleType} ${mode}: ${midi.join(',')}`).toBe(true);
+        }
+      }
+    }
   });
 
   it('uses major scale notes when scale viewing is off', () => {

@@ -1,4 +1,4 @@
-import { memo, useCallback, useRef, useState } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { Guitar } from 'lucide-react';
 import { resolveTuningOpenMidi } from '../audio/guitarTuning';
 import {
@@ -52,7 +52,6 @@ export function ScaleSelectorModule({ scaleRoot, scaleType, onScaleRootChange, o
 export interface GuitarNeckModuleProps extends ScaleSelectorModuleProps {
   activeNotes: TabNoteEvent[];
   capo?: number;
-  compact?: boolean;
   isLeftHanded?: boolean;
   onionSkinNotes?: OnionSkinNoteDepth[];
   orientation: NeckOrientation;
@@ -80,7 +79,7 @@ const StaticNeckLayer = memo(function StaticNeckLayer({
   scaleRoot,
   scaleType,
   tuning,
-  tuningMidi,
+  soundingTuningMidi,
 }: {
   capo: number;
   fretPage: NeckFretPage;
@@ -90,7 +89,7 @@ const StaticNeckLayer = memo(function StaticNeckLayer({
   scaleRoot: ScaleRoot;
   scaleType: ScaleType;
   tuning?: readonly string[];
-  tuningMidi?: readonly number[];
+  soundingTuningMidi: readonly number[];
 }) {
   const left = 70;
   const right = 990;
@@ -115,9 +114,9 @@ const StaticNeckLayer = memo(function StaticNeckLayer({
   const scaleMarkers = getScaleMarkersForRange(
     scaleRoot,
     scaleType,
-    fretWindow.startFret,
+    Math.max(fretWindow.startFret, capo),
     fretWindow.endFret,
-    tuningMidi,
+    soundingTuningMidi,
   );
   const showCapoBar = capo > 0 && fretPage === 'low' && capo <= 12;
 
@@ -194,7 +193,7 @@ const StaticNeckLayer = memo(function StaticNeckLayer({
             className={`${marker.isRoot ? 'scale-marker root' : 'scale-marker'}${onNoteClick ? ' playable-neck-note' : ''}`}
             data-playable-neck-note={onNoteClick ? 'true' : undefined}
             key={`${marker.string}-${marker.fret}-${marker.note}`}
-            onClick={onNoteClick ? () => onNoteClick(marker) : undefined}
+            onClick={onNoteClick ? () => onNoteClick({ string: marker.string, fret: marker.fret - capo }) : undefined}
           >
             <circle cx={x} cy={y} r="13" />
             <text x={x} y={y + 5}>{marker.note}</text>
@@ -208,11 +207,10 @@ const StaticNeckLayer = memo(function StaticNeckLayer({
 export function GuitarNeckModule({
   activeNotes,
   capo = 0,
-  compact = false,
   isLeftHanded = false,
   onionSkinNotes = [],
   orientation,
-  pitchShiftSemitones = 0,
+  pitchShiftSemitones = capo,
   tuning,
   tuningMidi,
   onNoteClick,
@@ -230,7 +228,16 @@ export function GuitarNeckModule({
   const right = 990;
   const top = 36;
   const bottom = 204;
-  const resolvedTuningMidi = resolveTuningOpenMidi(tuning, tuningMidi);
+  const resolvedTuningMidi = useMemo(() => resolveTuningOpenMidi(tuning, tuningMidi), [tuning, tuningMidi]);
+  // Scale markers sit on real frets, so only the transposition changes what they sound like.
+  const transpose = pitchShiftSemitones - capo;
+  const soundingTuningMidi = useMemo(
+    () => resolvedTuningMidi.map((midi) => midi + transpose),
+    [resolvedTuningMidi, transpose],
+  );
+  // Tab frets count from the capo.
+  const getNeckFret = (note: GuitarNotePosition) => (note.fret < 0 ? note.fret : note.fret + capo);
+  const activeNeckPositions = activeNotes.map((note) => ({ fret: getNeckFret(note) }));
   const stringRows = getNeckStringRows(tuning);
   const stringYs = stringRows.map((_, index) => top + (index * (bottom - top)) / 5);
   const yByString = new Map(stringRows.map((row, index) => [row.string, stringYs[index]]));
@@ -243,7 +250,7 @@ export function GuitarNeckModule({
   const stableNoteClick = onNoteClick ? handleNoteClick : undefined;
   const activeStepKey = getActiveStepKey(activeNotes);
   const [fretPageState, setFretPageState] = useState<NeckFretPage>(() => (
-    getAutoFretPage(activeNotes, 'low')
+    getAutoFretPage(activeNeckPositions, 'low')
   ));
   const manualStepKeyRef = useRef<string | null>(null);
   if (manualStepKeyRef.current !== null && manualStepKeyRef.current !== activeStepKey) {
@@ -251,7 +258,7 @@ export function GuitarNeckModule({
   }
   let fretPage = fretPageState;
   if (manualStepKeyRef.current === null) {
-    const nextPage = getAutoFretPage(activeNotes, fretPageState);
+    const nextPage = getAutoFretPage(activeNeckPositions, fretPageState);
     if (nextPage !== fretPageState) {
       fretPage = nextPage;
       setFretPageState(nextPage);
@@ -259,7 +266,7 @@ export function GuitarNeckModule({
   }
   const fretWindow = getNeckFretWindow(fretPage);
   const scaleLabel = SCALE_OPTIONS.find((option) => option.id === scaleType)?.label ?? 'Off';
-  const visibleActiveNotes = activeNotes.filter((note) => isFretInWindow(note.fret, fretPage));
+  const visibleActiveNotes = activeNotes.filter((note) => isFretInWindow(getNeckFret(note), fretPage));
 
   function positionX(position: number) {
     const clamped = Math.max(0, Math.min(position, fretSpan));
@@ -309,7 +316,7 @@ export function GuitarNeckModule({
           ) : null}
         </div>
       </div>
-      <div className={compact ? 'guitar-neck-viewport' : undefined}>
+      <div>
         <svg
           className="guitar-neck"
           viewBox={`0 0 ${width} ${height}`}
@@ -325,13 +332,13 @@ export function GuitarNeckModule({
             scaleRoot={scaleRoot}
             scaleType={scaleType}
             tuning={tuning}
-            tuningMidi={resolvedTuningMidi}
+            soundingTuningMidi={soundingTuningMidi}
           />
           {onionSkinNotes.flatMap(({ depth, notes }) => notes.filter(
-            (note) => isFretInWindow(note.fret, fretPage),
+            (note) => isFretInWindow(getNeckFret(note), fretPage),
           ).map((note) => {
             const y = yByString.get(note.string) ?? stringYs[0];
-            const x = markerX(note.fret);
+            const x = markerX(getNeckFret(note));
             return (
               <g
                 className={`neck-onion-note neck-onion-depth-${depth}${stableNoteClick ? ' playable-neck-note' : ''}`}
@@ -346,7 +353,7 @@ export function GuitarNeckModule({
           }))}
           {visibleActiveNotes.map((note) => {
             const y = yByString.get(note.string) ?? stringYs[0];
-            const x = markerX(note.fret);
+            const x = markerX(getNeckFret(note));
             return (
               <g
                 className={`note-marker${stableNoteClick ? ' playable-neck-note' : ''}`}

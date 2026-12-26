@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import type { TabTimeSignature } from '../types/tab';
+import type { PlaybackStep } from '../playback/playbackEngine';
+import type { ImportedTab, TabTimeSignature } from '../types/tab';
 
-export type BeatAccent = 'strong' | 'weak';
+type BeatAccent = 'strong' | 'weak';
 
 export interface MetronomeBeat {
   beatNumber: number;
@@ -14,14 +15,10 @@ export const DEFAULT_TIME_SIGNATURE: TabTimeSignature = {
   denominator: 4,
 };
 
-export function getBeatAccent(stepIndex: number, beatsPerMeasure = 4): BeatAccent {
-  return stepIndex % beatsPerMeasure === 0 ? 'strong' : 'weak';
-}
-
 export function getMetronomeBeatDurationMs(tempo: number, beatUnit = 4): number {
   const safeTempo = Math.min(260, Math.max(30, Number.isFinite(tempo) ? tempo : 120));
   const safeBeatUnit = [1, 2, 4, 8, 16, 32].includes(beatUnit) ? beatUnit : 4;
-  return Math.round((60_000 / safeTempo) * (4 / safeBeatUnit));
+  return (60_000 / safeTempo) * (4 / safeBeatUnit);
 }
 
 export function getNextMetronomeBeat(beatNumber: number, beatsPerMeasure: number): number {
@@ -45,6 +42,17 @@ export function getTimeSignatureForMeasure(
     }
   }
   return matchingSignature ?? DEFAULT_TIME_SIGNATURE;
+}
+
+/** The practice tempo scaled by any tempo change the song has reached at this step. */
+export function getTempoAtStep(
+  tab: Pick<ImportedTab, 'tempo' | 'tempoChanges'> | null,
+  step: PlaybackStep | undefined,
+  practiceTempo: number,
+): number {
+  if (!tab?.tempoChanges || !step) return practiceTempo;
+  const change = tab.tempoChanges.filter((candidate) => candidate.startMs <= step.startMs).at(-1);
+  return change ? practiceTempo * (change.bpm / tab.tempo.bpm) : practiceTempo;
 }
 
 export function shouldPlayMetronome({

@@ -21,6 +21,7 @@ function playbackState(): PlaybackEngineState {
     play: action,
     playRange: action,
     pause: action,
+    releaseRange: action,
     restart: action,
     seek: action,
     setPlaybackRate: action,

@@ -8,6 +8,7 @@ import {
   GET_INITIAL_TAB_FILE_CHANNEL,
   OPEN_TAB_FILE_CHANNEL,
   OPENED_TAB_FILE_EVENT,
+  TAB_FILE_ERROR_EVENT,
   type DesktopTabFile,
 } from '../src/types/desktop';
 import { loadLastImportDirectory, saveLastImportDirectory } from './importDirectory';
@@ -39,13 +40,18 @@ protocol.registerSchemesAsPrivileged([
 
 let mainWindow: BrowserWindow | null = null;
 let pendingInitialFilePath: string | null = extractSupportedTabPathFromArgv(process.argv);
+// Files opened before the renderer asks for its initial file would be sent to nobody.
+let isRendererListening = false;
 
-export function extractSupportedTabPathFromArgv(argv: readonly string[]): string | null {
+export function extractSupportedTabPathFromArgv(
+  argv: readonly string[],
+  workingDirectory = process.cwd(),
+): string | null {
   for (let index = 1; index < argv.length; index += 1) {
     const candidate = argv[index];
     if (!candidate || candidate.startsWith('-')) continue;
     if (SUPPORTED_TAB_EXTENSIONS.has(extname(candidate).toLowerCase())) {
-      return resolve(candidate);
+      return resolve(workingDirectory, candidate);
     }
   }
   return null;
@@ -140,7 +146,8 @@ function createMainWindow(): BrowserWindow {
     show: false,
     autoHideMenuBar: true,
     backgroundColor: '#f1eee7',
-    icon: join(__dirname, '../../assets/icon.ico'),
+    // The packaged executable already carries this icon, and its archive has no assets folder.
+    ...(app.isPackaged ? {} : { icon: join(__dirname, '../../assets/icon.ico') }),
     webPreferences: {
       preload: join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -157,7 +164,9 @@ function createMainWindow(): BrowserWindow {
   });
   window.on('close', () => saveWindowBounds(window));
   window.on('closed', () => {
-    if (mainWindow === window) mainWindow = null;
+    if (mainWindow !== window) return;
+    mainWindow = null;
+    isRendererListening = false;
   });
 
   const targetUrl = MAIN_WINDOW_VITE_DEV_SERVER_URL ?? `${RENDERER_SCHEME}://${RENDERER_HOST}/index.html`;
@@ -193,13 +202,22 @@ function registerDesktopApi(): void {
     }
     const filePath = pendingInitialFilePath;
     pendingInitialFilePath = null;
-    if (!filePath) return null;
-    try {
-      return await readSupportedTabFile(filePath);
-    } catch {
-      return null;
-    }
+    isRendererListening = true;
+    return filePath ? readSupportedTabFile(filePath) : null;
   });
+}
+
+async function openTabInRunningWindow(filePath: string): Promise<void> {
+  if (!mainWindow || !isRendererListening) {
+    pendingInitialFilePath = filePath;
+    return;
+  }
+  try {
+    const tabFile = await readSupportedTabFile(filePath);
+    mainWindow?.webContents.send(OPENED_TAB_FILE_EVENT, tabFile);
+  } catch (error) {
+    mainWindow?.webContents.send(TAB_FILE_ERROR_EVENT, error instanceof Error ? error.message : String(error));
+  }
 }
 
 if (squirrelStartup) {
@@ -207,22 +225,14 @@ if (squirrelStartup) {
 } else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', (_event, commandLine) => {
+  app.on('second-instance', (_event, commandLine, workingDirectory) => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
       mainWindow.focus();
     }
-    const openedPath = extractSupportedTabPathFromArgv(commandLine);
-    if (openedPath && mainWindow) {
-      void readSupportedTabFile(openedPath)
-        .then((tabFile) => {
-          mainWindow?.webContents.send(OPENED_TAB_FILE_EVENT, tabFile);
-        })
-        .catch((error) => {
-          console.error('Could not open tab passed to running TabRebel instance.', error);
-        });
-    }
+    const openedPath = extractSupportedTabPathFromArgv(commandLine, workingDirectory);
+    if (openedPath) void openTabInRunningWindow(openedPath);
   });
 
   void app.whenReady().then(() => {

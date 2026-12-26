@@ -4,6 +4,7 @@ import type {
   StringNumber,
   TabBlock,
   TabNoteEvent,
+  TabTempoChange,
   TabTimeSignature,
   TabTrack,
 } from '../../types/tab';
@@ -25,18 +26,29 @@ interface GpTrack {
   sourceTrackNumber: number;
   name: string;
   tuningValues: number[];
+  capo: number;
   instrumentProgram: number;
   notes: GpNote[];
-  cursorMs: number;
 }
 
+// Positions stay in ticks until the whole file is read, because a tempo change in one
+// track applies to every track.
 interface GpNote {
   string: StringNumber;
   fret: number;
-  startMs: number;
-  durationMs: number;
+  startTick: number;
+  endTick: number;
   measure: number;
   beat: number;
+}
+
+interface GpTempoChange {
+  tick: number;
+  bpm: number;
+}
+
+interface GpTempoSegment extends GpTempoChange {
+  startMs: number;
 }
 
 interface GpSong {
@@ -44,6 +56,7 @@ interface GpSong {
   artist?: string;
   comments: string;
   tempo: number;
+  tempoChanges: GpTempoChange[];
   tracks: GpTrack[];
   measureCount: number;
   timeSignatures: TabTimeSignature[];
@@ -70,7 +83,9 @@ const GP_EXTENSIONS = new Set(['gp3', 'gp4', 'gp5', 'gpx', 'gp']);
 const ALPHATAB_EXTENSIONS = new Set<AlphaTabGuitarProExtension>(['gp5', 'gpx', 'gp']);
 const MIN_BPM = 30;
 const MAX_BPM = 260;
-const ALPHATAB_QUARTER_TICKS = 960;
+const QUARTER_TICKS = 960;
+const MIN_NOTE_DURATION_MS = 60;
+const DEAD_NOTE_FRET = -1;
 
 export function isSupportedGuitarProFile(fileName: string): boolean {
   const extension = fileName.split('.').pop()?.toLowerCase() ?? '';
@@ -170,9 +185,11 @@ function buildTrackChoices(context: TrackChoiceContext): GuitarProTrackChoice[] 
     );
   }
   const importedAt = new Date().toISOString();
+  const tempoMap = buildTempoMap(context.song);
+  const tempoChanges: TabTempoChange[] = tempoMap.map(({ startMs, bpm }) => ({ startMs, bpm }));
 
   return compatibleTracks.map((sourceTrack) => {
-    const rendered = renderTab(sourceTrack);
+    const rendered = renderTab(sourceTrack, context.song.measureCount, tempoMap);
     const tuning = sourceTrack.tuningValues.map(noteNameFromMidi);
     const name = sanitizeImportedTrackName(sourceTrack.name, sourceTrack.sourceTrackNumber);
     const track: TabTrack = {
@@ -180,6 +197,7 @@ function buildTrackChoices(context: TrackChoiceContext): GuitarProTrackChoice[] 
       name,
       tuning,
       tuningMidi: [...sourceTrack.tuningValues],
+      ...(sourceTrack.capo > 0 ? { capo: sourceTrack.capo } : {}),
       stringCount: 6,
       notes: rendered.notes,
     };
@@ -189,12 +207,11 @@ function buildTrackChoices(context: TrackChoiceContext): GuitarProTrackChoice[] 
       artist: context.artist,
       sourceFileName: context.fileName,
       sourceFormat: 'guitar-pro',
-      originalText: rendered.text,
-      flippedText: rendered.flippedText,
       tabText: rendered.text,
-      flippedTabText: rendered.flippedText,
+      flippedTabText: flipAsciiTabBlocks(rendered.text),
       supplementalText: context.supplementalText,
-      tempo: { bpm: clampTempo(context.song.tempo), source: 'imported' },
+      tempo: { bpm: tempoMap[0].bpm, source: 'imported' },
+      ...(tempoChanges.length > 1 ? { tempoChanges } : {}),
       timeSignatures: context.song.timeSignatures,
       tracks: [track],
       blocks: [rendered.block],
@@ -231,6 +248,9 @@ interface AlphaTabScore {
 
 interface AlphaTabMasterBar {
   index: number;
+  start: number;
+  tempoAutomations: Array<{ value: number; ratioPosition: number }>;
+  calculateDuration(): number;
   timeSignatureNumerator: number;
   timeSignatureDenominator: number;
 }
@@ -246,6 +266,7 @@ interface AlphaTabTrack {
 
 interface AlphaTabStaff {
   tuning: number[];
+  capo: number;
   bars: AlphaTabBar[];
 }
 
@@ -267,17 +288,24 @@ interface AlphaTabBeat {
 interface AlphaTabNote {
   string: number;
   fret: number;
+  isDead: boolean;
+  isTieDestination: boolean;
+  tieOrigin: AlphaTabNote | null;
 }
 
 function readAlphaTabSong(score: AlphaTabScore, tempo: number): GpSong {
   const warnings: string[] = [];
-  const tracks = score.tracks.map((track) => readAlphaTabTrack(track, tempo, warnings));
+  const tracks = score.tracks.map((track) => readAlphaTabTrack(track, warnings));
 
   return {
     title: score.title,
     artist: score.artist || undefined,
     comments: [score.notices, score.tab ? `Tab: ${score.tab}` : ''].filter(Boolean).join('\n'),
     tempo,
+    tempoChanges: score.masterBars.flatMap((bar) => bar.tempoAutomations.map((automation) => ({
+      tick: Math.round(bar.start + bar.calculateDuration() * automation.ratioPosition),
+      bpm: automation.value,
+    }))),
     tracks,
     measureCount: score.masterBars.length,
     timeSignatures: getAlphaTabTimeSignatures(score.masterBars),
@@ -306,39 +334,40 @@ function getAlphaTabTimeSignatures(masterBars: AlphaTabMasterBar[]): TabTimeSign
     : [{ measure: 1, numerator: 4, denominator: 4 }];
 }
 
-function readAlphaTabTrack(track: AlphaTabTrack, tempo: number, warnings: string[]): GpTrack {
+function readAlphaTabTrack(track: AlphaTabTrack, warnings: string[]): GpTrack {
   const staff = track.staves.find((candidate) => candidate.tuning.length >= 4) ?? track.staves[0];
   const tuningValues = staff?.tuning.slice(0, 7) ?? standardTuningValues();
   const notes: GpNote[] = [];
+  const notesBySource = new Map<AlphaTabNote, GpNote>();
 
-  if (!staff) {
-    return {
-      id: `track-guitar-pro-${track.index + 1}`,
-      sourceTrackNumber: track.index + 1,
-      name: track.name || `Track ${track.index + 1}`,
-      tuningValues,
-      instrumentProgram: track.playbackInfo.program,
-      notes,
-      cursorMs: 0,
-    };
-  }
-
-  staff.bars.forEach((bar) => {
+  staff?.bars.forEach((bar) => {
     bar.voices.forEach((voice) => {
       voice.beats.forEach((beat, beatIndex) => {
         beat.notes.forEach((note) => {
           if (tuningValues.length !== 6) return;
           const string = alphaTabStringToTabRebelString(note.string, tuningValues.length);
-          if (!string || note.fret < 0 || note.fret >= 100) return;
+          if (!string || (!note.isDead && (note.fret < 0 || note.fret >= 100))) return;
 
-          notes.push({
+          const endTick = beat.absolutePlaybackStart + beat.playbackDuration;
+          const tiedNote = note.isTieDestination && note.tieOrigin
+            ? notesBySource.get(note.tieOrigin)
+            : undefined;
+          if (tiedNote) {
+            tiedNote.endTick = Math.max(tiedNote.endTick, endTick);
+            notesBySource.set(note, tiedNote);
+            return;
+          }
+
+          const importedNote: GpNote = {
             string,
-            fret: note.fret,
-            startMs: ticksToMs(beat.absolutePlaybackStart, tempo),
-            durationMs: Math.max(60, ticksToMs(beat.playbackDuration, tempo)),
+            fret: note.isDead ? DEAD_NOTE_FRET : note.fret,
+            startTick: beat.absolutePlaybackStart,
+            endTick,
             measure: bar.index + 1,
             beat: beatIndex + 1,
-          });
+          };
+          notes.push(importedNote);
+          notesBySource.set(note, importedNote);
         });
       });
     });
@@ -353,9 +382,9 @@ function readAlphaTabTrack(track: AlphaTabTrack, tempo: number, warnings: string
     sourceTrackNumber: track.index + 1,
     name: track.name || `Track ${track.index + 1}`,
     tuningValues,
+    capo: Math.max(0, staff?.capo ?? 0),
     instrumentProgram: track.playbackInfo.program,
     notes,
-    cursorMs: 0,
   };
 }
 
@@ -364,8 +393,27 @@ function alphaTabStringToTabRebelString(alphaTabString: number, stringCount: num
   return string >= 1 && string <= 6 ? (string as StringNumber) : null;
 }
 
-function ticksToMs(ticks: number, tempo: number): number {
-  return Math.max(0, Math.round((ticks * 60000) / (clampTempo(tempo) * ALPHATAB_QUARTER_TICKS)));
+function buildTempoMap(song: Pick<GpSong, 'tempo' | 'tempoChanges'>): GpTempoSegment[] {
+  const segments: GpTempoSegment[] = [{ tick: 0, startMs: 0, bpm: clampTempo(song.tempo) }];
+  [...song.tempoChanges].sort((a, b) => a.tick - b.tick).forEach((change) => {
+    const previous = segments[segments.length - 1];
+    const bpm = clampTempo(change.bpm);
+    if (change.tick <= previous.tick) {
+      previous.bpm = bpm;
+    } else if (bpm !== previous.bpm) {
+      segments.push({ tick: change.tick, startMs: tickToMs(change.tick, segments), bpm });
+    }
+  });
+  return segments;
+}
+
+function tickToMs(tick: number, tempoMap: GpTempoSegment[]): number {
+  let segment = tempoMap[0];
+  for (const candidate of tempoMap) {
+    if (candidate.tick > tick) break;
+    segment = candidate;
+  }
+  return Math.max(0, Math.round(segment.startMs + ((tick - segment.tick) * 60_000) / (segment.bpm * QUARTER_TICKS)));
 }
 
 function buildAlphaTabSupplementalText(
@@ -421,6 +469,7 @@ function readGuitarProSong(buffer: ArrayBuffer, version: GuitarProVersion): GpSo
   const measureCount = reader.readInt();
   const trackCount = reader.readInt();
   const timeSignatures: TabTimeSignature[] = [];
+  const measureTicks: number[] = [];
   let numerator = 4;
   let denominator = 4;
 
@@ -432,14 +481,29 @@ function readGuitarProSong(buffer: ArrayBuffer, version: GuitarProVersion): GpSo
     if (!previous || previous.numerator !== numerator || previous.denominator !== denominator) {
       timeSignatures.push({ measure: measure + 1, numerator, denominator });
     }
+    measureTicks.push((numerator * QUARTER_TICKS * 4) / denominator);
   }
 
   const tracks = Array.from({ length: trackCount }, (_, index) => readTrack(reader, index + 1, channelPrograms));
 
+  const tempoChanges: GpTempoChange[] = [];
+  let measureStartTick = 0;
   for (let measure = 0; measure < measureCount; measure += 1) {
+    // Tracks without content store one placeholder beat, so the written beats decide how
+    // long the measure is. That also keeps pickup measures short.
+    let writtenTicks = 0;
     for (const track of tracks) {
-      readMeasure(reader, track, tempo, measure + 1, warnings, version.extension);
+      writtenTicks = Math.max(writtenTicks, readMeasure({
+        reader,
+        track,
+        tempoChanges,
+        measure: measure + 1,
+        measureStartTick,
+        warnings,
+        extension: version.extension,
+      }));
     }
+    measureStartTick += writtenTicks || measureTicks[measure];
   }
 
   return {
@@ -447,6 +511,7 @@ function readGuitarProSong(buffer: ArrayBuffer, version: GuitarProVersion): GpSo
     artist: info.artist,
     comments: info.comments,
     tempo,
+    tempoChanges,
     tracks,
     measureCount,
     timeSignatures,
@@ -534,7 +599,7 @@ function readTrack(reader: BinaryReader, number: number, channelPrograms: number
   const primaryChannel = reader.readInt();
   reader.readInt();
   reader.readInt();
-  reader.readInt();
+  const capo = Math.max(0, reader.readInt());
   reader.skip(4);
 
   return {
@@ -542,39 +607,43 @@ function readTrack(reader: BinaryReader, number: number, channelPrograms: number
     sourceTrackNumber: number,
     name: name || `Track ${number}`,
     tuningValues,
+    capo,
     instrumentProgram: channelPrograms[primaryChannel - 1] ?? -1,
     notes: [],
-    cursorMs: 0,
   };
 }
 
-function readMeasure(
-  reader: BinaryReader,
-  track: GpTrack,
-  tempo: number,
-  measure: number,
-  warnings: string[],
-  extension: GuitarProExtension,
-): void {
-  const beatCount = Math.max(0, reader.readInt());
+interface MeasureContext {
+  reader: BinaryReader;
+  track: GpTrack;
+  tempoChanges: GpTempoChange[];
+  measure: number;
+  measureStartTick: number;
+  warnings: string[];
+  extension: GuitarProExtension;
+}
+
+/** Returns the length of the written beats, or 0 when the measure only holds a placeholder. */
+function readMeasure(context: MeasureContext): number {
+  const beatCount = Math.max(0, context.reader.readInt());
+  let tick = context.measureStartTick;
+  let hasWrittenBeat = false;
   for (let beat = 0; beat < beatCount; beat += 1) {
-    const durationMs = readBeat(reader, track, tempo, measure, beat + 1, warnings, extension);
-    track.cursorMs += durationMs;
+    const { durationTicks, isPlaceholder } = readBeat(context, tick, beat + 1);
+    tick += durationTicks;
+    if (!isPlaceholder) hasWrittenBeat = true;
   }
+  return hasWrittenBeat ? tick - context.measureStartTick : 0;
 }
 
 function readBeat(
-  reader: BinaryReader,
-  track: GpTrack,
-  tempo: number,
-  measure: number,
+  { reader, track, tempoChanges, measure, warnings, extension }: MeasureContext,
+  startTick: number,
   beat: number,
-  warnings: string[],
-  extension: GuitarProExtension,
-): number {
+): { durationTicks: number; isPlaceholder: boolean } {
   const flags = reader.readUnsignedByte();
-  if ((flags & 0x40) !== 0) reader.readUnsignedByte();
-  const durationMs = readDurationMs(reader, flags, tempo);
+  const isPlaceholder = (flags & 0x40) !== 0 && reader.readUnsignedByte() === 0;
+  const durationTicks = readDurationTicks(reader, flags);
 
   if ((flags & 0x02) !== 0) {
     readChord(reader, extension);
@@ -583,74 +652,56 @@ function readBeat(
 
   if ((flags & 0x04) !== 0) reader.readStringByteSizeOfInteger();
   if ((flags & 0x08) !== 0) readBeatEffects(reader, extension);
-  if ((flags & 0x10) !== 0) readMixChange(reader, extension);
+  if ((flags & 0x10) !== 0) {
+    const bpm = readMixChange(reader, extension);
+    if (bpm > 0) tempoChanges.push({ tick: startTick, bpm });
+  }
 
   const stringFlags = reader.readUnsignedByte();
   for (let bit = 6; bit >= 0; bit -= 1) {
     const fileStringNumber = 6 - bit + 1;
     if ((stringFlags & (1 << bit)) === 0 || fileStringNumber > track.tuningValues.length) continue;
 
-    const note = readNote(reader, fileStringNumber as StringNumber, track, extension);
-    if (track.tuningValues.length === 6 && note.fret >= 0) {
-      track.notes.push({
-        string: note.string,
-        fret: note.fret,
-        startMs: track.cursorMs,
-        durationMs,
-        measure,
-        beat,
-      });
+    const { fret, isTied } = readNote(reader, extension);
+    if (track.tuningValues.length !== 6) continue;
+
+    const string = fileStringNumber as StringNumber;
+    const endTick = startTick + durationTicks;
+    if (isTied) {
+      const tiedNote = findPreviousNote(track, string);
+      if (tiedNote) tiedNote.endTick = endTick;
+      continue;
     }
+    track.notes.push({ string, fret, startTick, endTick, measure, beat });
   }
 
-  return durationMs;
+  return { durationTicks, isPlaceholder };
 }
 
-function readDurationMs(reader: BinaryReader, flags: number, tempo: number): number {
+function readDurationTicks(reader: BinaryReader, flags: number): number {
   const durationByte = reader.readByte();
-  const durationValue = Math.pow(2, durationByte + 4) / 4;
-  let quarterMultiplier = 4 / durationValue;
-  if ((flags & 0x01) !== 0) quarterMultiplier *= 1.5;
+  let ticks = QUARTER_TICKS / Math.pow(2, durationByte);
+  if ((flags & 0x01) !== 0) ticks *= 1.5;
 
   if ((flags & 0x20) !== 0) {
-    const divisionType = reader.readInt();
-    const division = divisionForType(divisionType);
-    quarterMultiplier *= division.times / division.enters;
+    const division = divisionForType(reader.readInt());
+    ticks *= division.times / division.enters;
   }
 
-  return Math.max(60, Math.round((60000 / clampTempo(tempo)) * quarterMultiplier));
+  return ticks;
 }
 
-function readNote(
-  reader: BinaryReader,
-  string: StringNumber,
-  track: GpTrack,
-  extension: GuitarProExtension,
-): { string: StringNumber; fret: number } {
+function readNote(reader: BinaryReader, extension: GuitarProExtension): { fret: number; isTied: boolean } {
   const flags = reader.readUnsignedByte();
-  let tied = false;
-  let dead = false;
-
-  if ((flags & 0x20) !== 0) {
-    const noteType = reader.readUnsignedByte();
-    tied = noteType === 0x02;
-    dead = noteType === 0x03;
-  }
+  const noteType = (flags & 0x20) !== 0 ? reader.readUnsignedByte() : 0;
   if ((flags & 0x01) !== 0) reader.skip(2);
   if ((flags & 0x10) !== 0) reader.readByte();
-
-  let fret = dead ? -1 : 0;
-  if ((flags & 0x20) !== 0) {
-    const readFret = reader.readByte();
-    if (!dead) {
-      fret = tied ? findPreviousFret(track, string) : readFret;
-    }
-  }
+  const fret = (flags & 0x20) !== 0 ? reader.readByte() : 0;
   if ((flags & 0x80) !== 0) reader.skip(2);
   if ((flags & 0x08) !== 0) readNoteEffects(reader, extension);
 
-  if (dead) return { string, fret: -1 };
-  return { string, fret: fret >= 0 && fret < 100 ? fret : 0 };
+  if (noteType === 0x03) return { fret: DEAD_NOTE_FRET, isTied: false };
+  return { fret: fret >= 0 && fret < 100 ? fret : 0, isTied: noteType === 0x02 };
 }
 
 function readChord(reader: BinaryReader, extension: GuitarProExtension): void {
@@ -720,7 +771,8 @@ function addWarning(warnings: string[], warning: string): void {
   if (!warnings.includes(warning)) warnings.push(warning);
 }
 
-function readMixChange(reader: BinaryReader, extension: GuitarProExtension): void {
+/** Returns the new tempo, or a negative number when the change leaves it alone. */
+function readMixChange(reader: BinaryReader, extension: GuitarProExtension): number {
   reader.readByte();
   const volume = reader.readByte();
   const pan = reader.readByte();
@@ -733,6 +785,7 @@ function readMixChange(reader: BinaryReader, extension: GuitarProExtension): voi
     if (value >= 0) reader.readByte();
   });
   if (extension === 'gp4') reader.readByte();
+  return tempo;
 }
 
 function divisionForType(type: number): { enters: number; times: number } {
@@ -752,41 +805,57 @@ function divisionForType(type: number): { enters: number; times: number } {
 function isCompatibleGuitarTrack(track: GpTrack): boolean {
   return (
     track.tuningValues.length === 6
-    && track.notes.length > 0
+    && track.notes.some((note) => note.fret >= 0)
     && track.instrumentProgram >= 24
     && track.instrumentProgram <= 31
   );
 }
 
-function renderTab(track: GpTrack): { text: string; flippedText: string; block: TabBlock; notes: TabNoteEvent[] } {
-  const sortedNotes = [...track.notes].sort((a, b) => a.startMs - b.startMs || a.string - b.string);
-  const columnsByStart = new Map<number, number>();
+const MEASURE_LEAD_COLUMNS = 3;
+const NOTE_COLUMNS = 4;
+
+function renderTab(
+  track: GpTrack,
+  measureCount: number,
+  tempoMap: GpTempoSegment[],
+): { text: string; block: TabBlock; notes: TabNoteEvent[] } {
+  const sortedNotes = [...track.notes].sort((a, b) => a.startTick - b.startTick || a.string - b.string);
+  const startsByMeasure = new Map<number, Set<number>>();
   sortedNotes.forEach((note) => {
-    if (!columnsByStart.has(note.startMs)) {
-      columnsByStart.set(note.startMs, 3 + columnsByStart.size * 4);
-    }
+    const starts = startsByMeasure.get(note.measure) ?? new Set<number>();
+    starts.add(note.startTick);
+    startsByMeasure.set(note.measure, starts);
   });
 
-  const width = Math.max(16, 8 + columnsByStart.size * 4);
+  const columnsByStart = new Map<number, number>();
+  const barColumns: number[] = [];
+  let column = 0;
+  for (let measure = 1; measure <= measureCount; measure += 1) {
+    column += MEASURE_LEAD_COLUMNS;
+    startsByMeasure.get(measure)?.forEach((startTick) => {
+      columnsByStart.set(startTick, column);
+      column += NOTE_COLUMNS;
+    });
+    barColumns.push(column);
+    column += 1;
+  }
+
   const rawLabels = track.tuningValues.map(noteNameFromMidi);
   const labelWidth = Math.max(1, ...rawLabels.map((label) => label.length));
-  const labels = rawLabels.map((label) => label.padEnd(labelWidth, ' '));
-  const bodies = Array.from({ length: 6 }, () => Array.from({ length: width }, () => '-'));
-  const notePositions = new Map<GpNote, { line: number; column: number }>();
-
-  sortedNotes.forEach((note) => {
-    const line = note.string - 1;
-    const column = columnsByStart.get(note.startMs) ?? 3;
-    const fret = String(note.fret);
-    for (let index = 0; index < fret.length; index += 1) {
-      if (column + index < width) bodies[line][column + index] = fret[index];
-    }
-    notePositions.set(note, { line, column: labels[line].length + 1 + column });
+  const bodies = Array.from({ length: 6 }, () => {
+    const body = Array.from({ length: column }, () => '-');
+    barColumns.forEach((barColumn) => { body[barColumn] = '|'; });
+    return body;
   });
 
-  const lines = bodies.map((body, index) => `${labels[index]}|${body.join('')}|`);
   const notes: TabNoteEvent[] = sortedNotes.map((note, index) => {
-    const position = notePositions.get(note) ?? { line: note.string - 1, column: 2 };
+    const line = note.string - 1;
+    const noteColumn = columnsByStart.get(note.startTick) ?? MEASURE_LEAD_COLUMNS;
+    const isDead = note.fret === DEAD_NOTE_FRET;
+    Array.from(isDead ? 'x' : String(note.fret)).forEach((character, offset) => {
+      bodies[line][noteColumn + offset] = character;
+    });
+    const startMs = tickToMs(note.startTick, tempoMap);
     return {
       id: `${track.id}-note-${index}`,
       trackId: track.id,
@@ -794,17 +863,17 @@ function renderTab(track: GpTrack): { text: string; flippedText: string; block: 
       beat: note.beat,
       string: note.string,
       fret: note.fret,
-      startMs: note.startMs,
-      durationMs: note.durationMs,
-      sourceLine: position.line,
-      sourceColumn: position.column,
+      startMs,
+      durationMs: Math.max(MIN_NOTE_DURATION_MS, tickToMs(note.endTick, tempoMap) - startMs),
+      sourceLine: line,
+      sourceColumn: labelWidth + 1 + noteColumn,
+      ...(isDead ? { techniques: [{ type: 'mute', symbol: 'x' }] } : {}),
     };
   });
 
-  const text = lines.join('\n');
+  const lines = bodies.map((body, index) => `${rawLabels[index].padEnd(labelWidth, ' ')}|${body.join('')}`);
   return {
-    text,
-    flippedText: flipAsciiTabBlocks(text),
+    text: lines.join('\n'),
     notes,
     block: {
       id: 'block-guitar-pro-1',
@@ -828,11 +897,12 @@ function buildSupplementalText(song: GpSong, version: GuitarProVersion): string 
     .join('\n\n');
 }
 
-function findPreviousFret(track: GpTrack, string: StringNumber): number {
+function findPreviousNote(track: GpTrack, string: StringNumber): GpNote | undefined {
   for (let index = track.notes.length - 1; index >= 0; index -= 1) {
-    if (track.notes[index].string === string) return track.notes[index].fret;
+    const note = track.notes[index];
+    if (note.string === string && note.fret !== DEAD_NOTE_FRET) return note;
   }
-  return 0;
+  return undefined;
 }
 
 function noteNameFromMidi(value: number): string {

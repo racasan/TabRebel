@@ -7,11 +7,14 @@ import {
   parseGuitarProTrackChoices,
 } from './guitarProImporter';
 import {
+  buildAlphaTabGpBuffer,
   buildSyntheticGuitarProBinary,
   createSyntheticAlphaTabGpBuffer,
   createSyntheticGp3MultiTrackBuffer,
   createSyntheticGp4MultiTrackBuffer,
   createSyntheticGp4SingleTrackBuffer,
+  type SyntheticGpBeatSpec,
+  type SyntheticGpTrackSpec,
 } from './syntheticGuitarProFixtures';
 
 describe('guitarProImporter', () => {
@@ -59,7 +62,7 @@ describe('guitarProImporter', () => {
     expect(tab.flippedTabText).not.toBe(tab.tabText);
   });
 
-  it('imports a synthetic GP4 file and excludes dead notes', async () => {
+  it('imports a synthetic GP4 file with its muted notes', async () => {
     const tab = await parseGuitarProTab(
       createSyntheticGp4SingleTrackBuffer(10),
       'synthetic_study.gp4',
@@ -68,8 +71,13 @@ describe('guitarProImporter', () => {
     expect(tab.sourceFormat).toBe('guitar-pro');
     expect(tab.tempo).toEqual({ bpm: 124, source: 'imported' });
     expect(tab.timeSignatures?.[0]?.measure).toBe(1);
-    // 10 measures × 5 playable notes (1 dead note per measure excluded)
-    expect(tab.tracks[0].notes).toHaveLength(50);
+    // 10 measures of 5 pitched notes and 1 muted note
+    expect(tab.tracks[0].notes).toHaveLength(60);
+    expect(tab.tracks[0].notes[2]).toMatchObject({
+      fret: -1,
+      techniques: [{ type: 'mute', symbol: 'x' }],
+    });
+    expect(tab.tabText.split('\n')[3].replace(/[^x]/g, '')).toBe('x'.repeat(10));
     expect(tab.tracks[0].notes[0].sourceLine).toBeGreaterThanOrEqual(0);
     expect(tab.tracks[0].notes[0].sourceColumn).toBeGreaterThanOrEqual(0);
   });
@@ -103,7 +111,7 @@ describe('guitarProImporter', () => {
       [2, 'Harmonics'],
       [3, 'Support Arrangement'],
     ]);
-    expect(choices.map((choice) => choice.noteCount)).toEqual([12, 8, 12]);
+    expect(choices.map((choice) => choice.noteCount)).toEqual([16, 8, 12]);
     expect(new Set(choices.map((choice) => choice.id)).size).toBe(3);
     expect(new Set(choices.map((choice) => choice.tab.id)).size).toBe(3);
     choices.forEach((choice) => {
@@ -166,6 +174,101 @@ describe('guitarProImporter', () => {
       expect(tab.flippedTabText).not.toBe(tab.tabText);
       expect(tab.supplementalText).toContain('Format: Guitar Pro');
     }
+  });
+
+  describe('timing', () => {
+    const starts = (tab: Awaited<ReturnType<typeof parseGuitarProTab>>) => (
+      tab.tracks[0].notes.map((note) => [note.fret, note.startMs, note.durationMs])
+    );
+    const parseGp4 = (measures: SyntheticGpBeatSpec[][], extra: Partial<SyntheticGpTrackSpec> = {}) => (
+      parseGuitarProTab(buildSyntheticGuitarProBinary({
+        version: 'gp4',
+        title: 'Timing',
+        tempo: 120,
+        tracks: [{ name: 'Guitar', program: 27, measures, ...extra }],
+      }), 'timing.gp4')
+    );
+    const parseTex = (body: string, header = '') => parseGuitarProTab(
+      buildAlphaTabGpBuffer(`\\tempo 120\n\\instrument 25\n${header}\n.\n${body}`),
+      'timing.gp',
+    );
+
+    it('applies a GP4 tempo change to every track from that beat on', async () => {
+      const choices = await parseGuitarProTrackChoices(buildSyntheticGuitarProBinary({
+        version: 'gp4',
+        title: 'Tempo change',
+        tempo: 120,
+        tracks: [
+          {
+            name: 'First',
+            program: 27,
+            measures: [[
+              { notes: [{ string: 1, fret: 1 }] },
+              { notes: [{ string: 1, fret: 2 }] },
+              { notes: [{ string: 1, fret: 3 }], tempoChange: 60 },
+              { notes: [{ string: 1, fret: 4 }] },
+            ]],
+          },
+          { name: 'Second', program: 27, measures: [[1, 2, 3, 4].map((fret) => ({ notes: [{ string: 1, fret }] }))] },
+        ],
+      }), 'tempo.gp4');
+
+      choices.forEach(({ tab }) => {
+        expect(starts(tab)).toEqual([[1, 0, 500], [2, 500, 500], [3, 1000, 1000], [4, 2000, 1000]]);
+        expect(tab.tempo.bpm).toBe(120);
+        expect(tab.tempoChanges).toEqual([{ startMs: 0, bpm: 120 }, { startMs: 1000, bpm: 60 }]);
+      });
+    });
+
+    it('applies tempo changes from newer Guitar Pro formats', async () => {
+      const tab = await parseTex('1.1.4 2.1 3.1 4.1 | \\tempo 60 5.1.4 6.1 7.1 8.1');
+      expect(starts(tab).slice(3, 6)).toEqual([[4, 1500, 500], [5, 2000, 1000], [6, 3000, 1000]]);
+      expect(tab.tempoChanges).toHaveLength(2);
+    });
+
+    it('does not accumulate rounding error over many beats', async () => {
+      const measures = Array.from({ length: 50 }, () => (
+        Array.from({ length: 4 }, () => ({ notes: [{ string: 1 as const, fret: 5 }] }))
+      ));
+      const tab = await parseGuitarProTab(buildSyntheticGuitarProBinary({
+        version: 'gp3', title: 'Drift', tempo: 130, tracks: [{ name: 'Guitar', program: 27, measures }],
+      }), 'drift.gp3');
+      expect(tab.tracks[0].notes[199].startMs).toBe(Math.round((199 * 60_000) / 130));
+    });
+
+    it('extends tied notes instead of plucking them again', async () => {
+      const gp4 = await parseGp4([[
+        { notes: [{ string: 1, fret: 5 }] },
+        { notes: [{ string: 1, fret: 0, tied: true }] },
+        { notes: [{ string: 1, fret: 7 }] },
+        { notes: [{ string: 2, fret: 0, tied: true }] },
+      ]]);
+      expect(starts(gp4)).toEqual([[5, 0, 1000], [7, 1000, 500]]);
+
+      const gp = await parseTex('5.1.2 -.1.2 | 7.1.1');
+      expect(starts(gp)).toEqual([[5, 0, 2000], [7, 2000, 2000]]);
+    });
+
+    it('keeps rests as gaps between notes', async () => {
+      expect(starts(await parseTex('5.1.4 r.4 r.4 7.1.4'))).toEqual([[5, 0, 500], [7, 1500, 500]]);
+    });
+
+    it('imports the capo', async () => {
+      const gp4 = await parseGp4([[{ notes: [{ string: 1, fret: 5 }] }]], { capo: 3 });
+      expect(gp4.tracks[0].capo).toBe(3);
+      expect((await parseTex('5.1.1', '\\capo 2')).tracks[0].capo).toBe(2);
+      expect((await parseTex('5.1.1')).tracks[0].capo).toBeUndefined();
+    });
+
+    it('draws a barline for every measure, including empty ones', async () => {
+      const tab = await parseTex('1.1.4 2.1 3.1 4.1 | r.1 | 5.1.1');
+      const lines = tab.tabText.split('\n');
+      expect(new Set(lines.map((line) => [...line].flatMap((char, index) => char === '|' ? [index] : []).join())).size).toBe(1);
+      expect([...lines[0]].filter((char) => char === '|')).toHaveLength(4);
+      tab.tracks[0].notes.forEach((note) => {
+        expect(lines[note.sourceLine][note.sourceColumn]).toBe(String(note.fret));
+      });
+    });
   });
 
   it('rejects negative read sizes in BinaryReader', () => {

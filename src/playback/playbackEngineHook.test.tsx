@@ -220,4 +220,80 @@ describe('usePlaybackEngine loop completion state', () => {
     act(() => root.unmount());
   });
 
+  describe('transport edge cases', () => {
+    function mountEngine() {
+      vi.useFakeTimers();
+      const container = document.createElement('div');
+      document.body.append(container);
+      const root = createRoot(container);
+      const engineRef: { current?: PlaybackEngineState } = {};
+      const events: string[] = [];
+      function Harness() {
+        engineRef.current = usePlaybackEngine(notes, 120);
+        return null;
+      }
+      act(() => root.render(<Harness />));
+      engineRef.current?.subscribeToStepStart((event) => events.push(`${event.reason}:${event.stepIndex}`));
+      const engine = () => {
+        if (!engineRef.current) throw new Error('The engine did not mount.');
+        return engineRef.current;
+      };
+      const advance = (ms: number) => {
+        for (let elapsed = 0; elapsed < ms; elapsed += 50) act(() => vi.advanceTimersByTime(50));
+      };
+      return { advance, engine, events, unmount: () => act(() => root.unmount()) };
+    }
+
+    it('starts over when Play is pressed after the song ended, even after a tempo change', () => {
+      const { advance, engine, events, unmount } = mountEngine();
+      act(() => engine().play());
+      advance(300);
+      expect(engine().isPlaying).toBe(false);
+
+      events.length = 0;
+      act(() => engine().setPlaybackRate(1));
+      act(() => engine().play());
+      advance(300);
+      expect(events).toEqual(['play:0', 'natural:1']);
+      unmount();
+    });
+
+    it('plays the last step when the user moved there', () => {
+      const { engine, events, unmount } = mountEngine();
+      act(() => engine().seek(1));
+      act(() => engine().play());
+      expect(events).toEqual(['play:1']);
+      unmount();
+    });
+
+    it.each(['play', 'restart'] as const)('cancels a count-in on %s', (command) => {
+      const { advance, engine, events, unmount } = mountEngine();
+      act(() => engine().playRange({ startStepIndex: 0, endStepIndex: 1 }, 4));
+      advance(200);
+      act(() => engine()[command]());
+      expect(engine().isCountingIn).toBe(false);
+      advance(2500);
+      expect(events).not.toContain('count-in-complete:0');
+      expect(events).not.toContain('count-in-complete:1');
+      unmount();
+    });
+
+    it('restores the loop setting after leaving a range', () => {
+      const { advance, engine, unmount } = mountEngine();
+      act(() => engine().playRange({ startStepIndex: 0, endStepIndex: 1 }));
+      expect(engine().isLoopEnabled).toBe(true);
+      act(() => engine().releaseRange());
+      expect(engine()).toMatchObject({ isLoopEnabled: false, isPlaying: false });
+
+      act(() => engine().play());
+      advance(300);
+      expect(engine().isPlaying).toBe(false);
+
+      act(() => engine().toggleLoop());
+      act(() => engine().playRange({ startStepIndex: 0, endStepIndex: 0 }));
+      act(() => engine().play());
+      expect(engine().isLoopEnabled).toBe(true);
+      unmount();
+    });
+  });
 });

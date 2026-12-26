@@ -1,6 +1,7 @@
 import {
   getSyntheticPluckAudibleFrameCount,
   getSyntheticPluckDelayCapacity,
+  getSyntheticPluckTuning,
   MAX_SYNTHETIC_PLUCK_VOICES,
   selectSyntheticPluckVoiceSlot,
   SYNTHETIC_PLUCK_ENVELOPE_POLICY,
@@ -25,6 +26,8 @@ interface SyntheticPluckProcessorMessage {
 
 interface SyntheticPluckVoice {
   active: boolean;
+  allpassCoefficient: number;
+  allpassOutput: number;
   audibleFrameCount: number;
   baseFrequency: number;
   decayFactor: number;
@@ -148,6 +151,8 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
     const delayCapacity = getSyntheticPluckDelayCapacity(sampleRate);
     this.voices = Array.from({ length: MAX_SYNTHETIC_PLUCK_VOICES }, () => ({
       active: false,
+      allpassCoefficient: 0,
+      allpassOutput: 0,
       audibleFrameCount: 0,
       baseFrequency: 440,
       bendFrames: this.bendFramesDefault,
@@ -204,10 +209,8 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
           Math.abs(targetFreq - baseFreq) > 0.1 ||
           isVibrato;
 
-        const initDelay = Math.min(
-          voice.delayLine.length - 2,
-          Math.max(2, Math.round(sampleRate / startFreq)),
-        );
+        const tuning = getSyntheticPluckTuning(startFreq, sampleRate);
+        const initDelay = Math.min(voice.delayLine.length - 2, tuning.delayLength);
         const minFreq = Math.min(baseFreq, startFreq, targetFreq);
         const maxNeededDelay = hasPitchMod
           ? Math.min(
@@ -235,6 +238,8 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
         voice.delayLength = initDelay;
         voice.writeIndex = maxNeededDelay % voice.delayLine.length;
         voice.prevSample = 0;
+        voice.allpassCoefficient = tuning.allpassCoefficient;
+        voice.allpassOutput = 0;
         voice.durationFrames = durationFrames;
         voice.gain = incomingVoice.gain;
         voice.inDecay = false;
@@ -283,6 +288,7 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
       const delayLine = voice.delayLine;
       const delayCapacity = delayLine.length;
       const delayLength = voice.delayLength;
+      const allpassCoefficient = voice.allpassCoefficient;
       const durationFrames = voice.durationFrames;
       const releaseFrames = voice.releaseFrames;
       const audibleFrameCount = voice.audibleFrameCount;
@@ -300,6 +306,7 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
       let delayIndex = voice.delayIndex;
       let writeIndex = voice.writeIndex;
       let prevSample = voice.prevSample;
+      let allpassOutput = voice.allpassOutput;
       let voiceFrame = voice.voiceFrame;
       let inDecay = voice.inDecay;
       let decayGain = voice.decayGain;
@@ -343,7 +350,10 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
           const nextIndex = delayIndex + 1 === delayLength ? 0 : delayIndex + 1;
           const next = delayLine[nextIndex];
           primaryChannel[frame] += current * envelope * voiceGain;
-          delayLine[delayIndex] = ((current + next) * 0.5) * decayFactor;
+          const filtered = ((current + next) * 0.5) * decayFactor;
+          allpassOutput = allpassCoefficient * (filtered - allpassOutput) + prevSample;
+          prevSample = filtered;
+          delayLine[delayIndex] = allpassOutput;
           delayIndex = nextIndex;
         } else {
           let instantFrequency = baseFrequency;
@@ -361,9 +371,10 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
             instantFrequency *= 1 + Math.sin(2 * Math.PI * VIBRATO_RATE_HZ * vibSeconds) * VIBRATO_DEPTH_RATIO * vibRamp;
           }
 
+          // Averaging with the previous sample adds half a sample to the loop.
           const fractionalDelay = Math.min(
             delayCapacity - 2,
-            Math.max(2, sampleRate / Math.max(20, instantFrequency)),
+            Math.max(2, sampleRate / Math.max(20, instantFrequency) - 0.5),
           );
           let readPosition = writeIndex - fractionalDelay;
           if (readPosition < 0) readPosition += delayCapacity;
@@ -384,6 +395,7 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
       voice.delayIndex = delayIndex;
       voice.writeIndex = writeIndex;
       voice.prevSample = prevSample;
+      voice.allpassOutput = allpassOutput;
       voice.voiceFrame = voiceFrame;
       voice.inDecay = inDecay;
       voice.decayGain = decayGain;

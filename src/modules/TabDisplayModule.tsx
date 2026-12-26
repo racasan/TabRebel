@@ -107,6 +107,17 @@ const MARQUEE_PERSISTENT_PADDING = 5;
 const EMPTY_ONION_SKIN: OnionSkinNoteDepth[] = [];
 const EMPTY_MARQUEE_IDS: string[] = [];
 const EMPTY_NOTES: TabNoteEvent[] = [];
+const HIGHLIGHT_CLASSES = [
+  'active-tab-note',
+  'loop-selected-note',
+  'loop-start-note',
+  'loop-end-note',
+  'onion-skin-note',
+  'onion-skin-depth-1',
+  'onion-skin-depth-2',
+  'onion-skin-depth-3',
+  'onion-skin-depth-4',
+];
 
 export function TabDisplayModule({
   text,
@@ -148,6 +159,7 @@ export function TabDisplayModule({
   const persistentMarqueeContentRectRef = useRef<MarqueeRectangle | null>(null);
   const activeCellKeysRef = useRef(new Set<string>());
   const onionSkinCellKeysRef = useRef(new Set<string>());
+  const loopCellKeysRef = useRef(new Set<string>());
   const activeLineIndexesRef = useRef(new Set<number>());
   const [timelineRange, setTimelineRange] = useState<TimelineViewportRange>({ start: 0, end: 1 });
   const [baselineTimelineWidth, setBaselineTimelineWidth] = useState(1);
@@ -183,11 +195,9 @@ export function TabDisplayModule({
   const loopSelectionRef = useRef(loopSelection);
   loopSelectionRef.current = loopSelection;
 
-  // The stable loopSelectionKey prevents playback-only parent renders from
-  // rebuilding the render model when loop note arrays are reconstructed.
   const renderModel = useMemo(
-    () => buildTabRenderModel({ loopSelection: loopSelectionRef.current, notes, text, viewMode }),
-    [loopSelectionKey, notes, text, viewMode],
+    () => buildTabRenderModel({ notes, text, viewMode }),
+    [notes, text, viewMode],
   );
   const minimumTimelineWidth = 1 / Math.max(1, renderModel.timelineColumnCount);
   const timelineZoom = showTimelineNavigator
@@ -484,12 +494,14 @@ export function TabDisplayModule({
     renderModel.lines.forEach((line) => {
       const lineElement = lineElementIndexRef.current.get(line.lineIndex);
       const timelineContent = lineElement?.querySelector<HTMLElement>('.tab-timeline-content');
-      const firstCell = timelineContent?.querySelector<HTMLElement>('.tab-character');
-      if (!lineElement || !timelineContent || !firstCell) return;
+      const singleCell = timelineContent?.querySelector<HTMLElement>('.tab-character:not(.tab-character-run)');
+      const measuredCell = singleCell ?? timelineContent?.querySelector<HTMLElement>('.tab-character');
+      if (!lineElement || !timelineContent || !measuredCell) return;
 
       const lineRect = lineElement.getBoundingClientRect();
       const timelineRect = timelineContent.getBoundingClientRect();
-      const columnWidth = firstCell.getBoundingClientRect().width;
+      const measuredColumns = singleCell ? 1 : Math.max(1, measuredCell.textContent?.length ?? 1);
+      const columnWidth = measuredCell.getBoundingClientRect().width / measuredColumns;
       if (columnWidth <= 0) return;
 
       lines.set(line.lineIndex, {
@@ -540,12 +552,53 @@ export function TabDisplayModule({
     }
     lineElementIndexRef.current = lineIndex;
 
-    activeCellKeysRef.current = new Set();
-    onionSkinCellKeysRef.current = new Set();
-    activeLineIndexesRef.current = new Set();
     persistentMarqueeContentRectRef.current = null;
     refreshScrollGeometry();
+
+    // React can reuse these elements for the next document, so take the highlights off them.
+    return () => {
+      const highlightedKeys = [
+        ...activeCellKeysRef.current,
+        ...onionSkinCellKeysRef.current,
+        ...loopCellKeysRef.current,
+      ];
+      highlightedKeys.forEach((cellKey) => {
+        const element = cellIndex.get(cellKey);
+        if (!element) return;
+        element.classList.remove(...HIGHLIGHT_CLASSES);
+        delete element.dataset.activeTabNote;
+        delete element.dataset.loopSelectedNote;
+        delete element.dataset.loopStartNote;
+        delete element.dataset.loopEndNote;
+      });
+      activeLineIndexesRef.current.forEach((index) => lineIndex.get(index)?.classList.remove('active-tab-line'));
+      activeCellKeysRef.current = new Set();
+      onionSkinCellKeysRef.current = new Set();
+      loopCellKeysRef.current = new Set();
+      activeLineIndexesRef.current = new Set();
+    };
   }, [refreshScrollGeometry, renderModel]);
+
+  // Loop changes only touch the affected cells. loopSelectionKey stays the same when a
+  // parent render rebuilds equal note arrays.
+  useLayoutEffect(() => {
+    const getCells = (loopNotes: TabNoteEvent[] = []) => (
+      getActiveTabCells(getDisplayNotesForTabView(loopNotes, viewMode))
+    );
+    const selectedCells = getCells(loopSelectionRef.current?.selectedNotes);
+    const startCells = getCells(loopSelectionRef.current?.startNotes);
+    const endCells = getCells(loopSelectionRef.current?.endNotes);
+    const nextCells = new Set([...selectedCells, ...startCells, ...endCells]);
+
+    new Set([...loopCellKeysRef.current, ...nextCells]).forEach((cellKey) => {
+      const element = cellElementIndexRef.current.get(cellKey);
+      if (!element) return;
+      setCellFlag(element, 'loop-selected-note', 'loopSelectedNote', selectedCells.has(cellKey));
+      setCellFlag(element, 'loop-start-note', 'loopStartNote', startCells.has(cellKey));
+      setCellFlag(element, 'loop-end-note', 'loopEndNote', endCells.has(cellKey));
+    });
+    loopCellKeysRef.current = nextCells;
+  }, [loopSelectionKey, renderModel, viewMode]);
 
   useLayoutEffect(() => {
     const cellIndex = cellElementIndexRef.current;
@@ -554,13 +607,7 @@ export function TabDisplayModule({
     changedActiveCells.forEach((cellKey) => {
       const element = cellIndex.get(cellKey);
       if (!element) return;
-      const isActive = nextActiveCells.has(cellKey);
-      element.classList.toggle('active-tab-note', isActive);
-      if (isActive) {
-        element.dataset.activeTabNote = 'true';
-      } else {
-        delete element.dataset.activeTabNote;
-      }
+      setCellFlag(element, 'active-tab-note', 'activeTabNote', nextActiveCells.has(cellKey));
     });
     activeCellKeysRef.current = new Set(nextActiveCells);
 
@@ -858,14 +905,15 @@ const StaticTabDocument = memo(function StaticTabDocument({
               <span className="tab-bar-number-label-spacer" style={stickyLabelStyle} />
             ) : null}
             <span className="tab-timeline-sizer" style={timelineRowStyle}>
-              <span className="tab-timeline-content">
-                {line.cells.map((cell, visibleColumnIndex) => (
-                  <span className="tab-bar-number-character" key={`bar-${visibleColumnIndex}`}>
-                    {line.barNumberCells.has(visibleColumnIndex) ? (
-                      <span className="tab-bar-number-value">
-                        {line.barNumberCells.get(visibleColumnIndex)}
-                      </span>
-                    ) : null}
+              <span className="tab-timeline-content tab-bar-number-track">
+                {'\u00a0'}
+                {[...line.barNumberCells].map(([column, barNumber]) => (
+                  <span
+                    className="tab-bar-number-character"
+                    key={column}
+                    style={{ '--tab-column': column } as CSSProperties}
+                  >
+                    <span className="tab-bar-number-value">{barNumber}</span>
                   </span>
                 ))}
               </span>
@@ -893,19 +941,19 @@ const StaticTabDocument = memo(function StaticTabDocument({
                 return (
                   <span
                     className={`${cell.className}${isPlayable ? ' playable-tab-note' : ''}`}
-                    data-loop-selected-note={cell.isLoopSelected ? 'true' : undefined}
-                    data-loop-start-note={cell.isLoopStart ? 'true' : undefined}
-                    data-loop-end-note={cell.isLoopEnd ? 'true' : undefined}
                     data-playable-note-id={isPlayable ? cell.playableNoteId : undefined}
                     data-playable-tab-note={isPlayable ? 'true' : undefined}
                     data-tab-cell-key={cell.cellKey}
                     data-tab-note-id={cell.tabNoteId}
-                    key={`${cell.sourceColumnIndex}-${cell.char}`}
+                    key={`${cell.sourceColumnIndex}-${cell.text}`}
+                    style={cell.text.length > 1
+                      ? { '--tab-run-length': cell.text.length } as CSSProperties
+                      : undefined}
                     title={isPlayable
                       ? `Play string ${playableNote.string}, fret ${playableNote.fret}`
                       : undefined}
                   >
-                    {cell.char}
+                    {cell.text}
                   </span>
                 );
               })}
@@ -962,6 +1010,17 @@ export function getActiveScrollTargetMetrics(
     height: firstNote.height,
     width: contentRight - contentLeft,
   };
+}
+
+function setCellFlag(
+  element: HTMLElement,
+  className: string,
+  dataName: string,
+  isSet: boolean,
+): void {
+  element.classList.toggle(className, isSet);
+  if (isSet) element.dataset[dataName] = 'true';
+  else delete element.dataset[dataName];
 }
 
 function clamp(value: number, minimum: number, maximum: number): number {

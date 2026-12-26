@@ -49,6 +49,55 @@ describe('GuitarNeckModule render isolation', () => {
     container.remove();
   });
 
+  it('draws notes and scale markers at their real frets behind a capo', () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const onNoteClick = vi.fn();
+    const renderNeck = (activeNote: TabNoteEvent, capo: number, scaleType: 'off' | 'major' = 'off') => {
+      act(() => root.render(
+        <GuitarNeckModule
+          activeNotes={[activeNote]}
+          capo={capo}
+          orientation="player"
+          pitchShiftSemitones={capo}
+          scaleRoot="C"
+          scaleType={scaleType}
+          onNoteClick={onNoteClick}
+          onScaleRootChange={vi.fn()}
+          onScaleTypeChange={vi.fn()}
+        />,
+      ));
+      const marker = container.querySelector('.note-marker');
+      if (!marker) throw new Error('The active note is not on the neck.');
+      return marker;
+    };
+    const position = (marker: Element) => marker.querySelector('circle')?.getAttribute('cx');
+    const click = (marker: Element) => act(() => {
+      marker.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    const withoutCapo = position(renderNeck(note('plain', 5), 0));
+    const behindCapo = renderNeck(note('capo', 2), 3);
+    expect(position(behindCapo)).toBe(withoutCapo);
+    expect(behindCapo.querySelector('text')?.textContent).toBe('A');
+    click(behindCapo);
+    expect(onNoteClick).toHaveBeenLastCalledWith(expect.objectContaining({ fret: 2 }));
+
+    renderNeck(note('page', 10), 3);
+    expect(container.querySelector('.guitar-neck')?.getAttribute('aria-label')).toContain('13–24');
+
+    renderNeck(note('scale', 0), 3, 'major');
+    const scaleMarkers = [...container.querySelectorAll('.scale-marker')];
+    scaleMarkers.forEach(click);
+    const clickedFrets = onNoteClick.mock.calls.slice(-scaleMarkers.length).map(([clicked]) => clicked.fret);
+    expect(Math.min(...clickedFrets)).toBe(0);
+    expect(Math.max(...clickedFrets)).toBe(9);
+
+    act(() => root.unmount());
+    container.remove();
+  });
+
   it('renders once per same-page playback step without triggering double renders', () => {
     const onRender = vi.fn();
     const container = document.createElement('div');

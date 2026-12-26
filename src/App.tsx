@@ -49,6 +49,7 @@ import {
   loadLibrary,
   recordLibraryPracticeSession,
   saveLibraryItem,
+  takeLibraryLoadWarning,
   updateLibraryItemFavorite,
   updateLibraryItemSavedLoops,
   updateLibraryItemSourceLocation,
@@ -69,6 +70,7 @@ import { formatFileName } from './utils/formatFileName';
 import { desktopTabFileToFile } from './utils/desktopFile';
 import { getImportSuccessMessage } from './utils/importSummary';
 import { buildExportTabText, downloadTextFile, getExportFileName } from './utils/tabExport';
+import type { DesktopTabFile } from './types/desktop';
 import type { ImportedTab, LibraryItem, NeckOrientation, SavedLoop, ViewMode } from './types/tab';
 import { LibraryPage } from './modules/LibraryPage';
 import {
@@ -230,8 +232,17 @@ export default function App({ onShellRender }: AppProps = {}) {
     visualMode,
   ]);
 
+  useEffect(() => {
+    const warning = takeLibraryLoadWarning();
+    if (warning) setImportMessage(warning);
+  }, []);
+
+  // Reading a file is asynchronous, so only the most recent import may change the app.
+  const importRequestRef = useRef(0);
   const handleFileRef = useRef(handleFile);
   handleFileRef.current = handleFile;
+  // The desktop app hands over its launch file once, so a repeated effect reuses the request.
+  const initialFileRequestRef = useRef<Promise<DesktopTabFile | null> | null>(null);
 
   // Windows "Open With" and command-line tab file opening via Electron IPC.
   useEffect(() => {
@@ -239,22 +250,30 @@ export default function App({ onShellRender }: AppProps = {}) {
     if (!desktopApi) return;
 
     let cancelled = false;
-    void desktopApi.getInitialTabFile?.()
+    initialFileRequestRef.current ??= desktopApi.getInitialTabFile?.() ?? Promise.resolve(null);
+    initialFileRequestRef.current
       .then((initialFile) => {
         if (!cancelled && initialFile) {
           void handleFileRef.current(desktopTabFileToFile(initialFile));
         }
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!cancelled) setImportMessage('The tab file used to open TabRebel could not be read.');
+      });
 
     const unsubscribe = desktopApi.onOpenedTabFile?.((openedFile) => {
       setActivePage('practice');
       void handleFileRef.current(desktopTabFileToFile(openedFile));
     });
+    const unsubscribeErrors = desktopApi.onTabFileError?.((message) => {
+      setActivePage('practice');
+      setImportMessage(message);
+    });
 
     return () => {
       cancelled = true;
       unsubscribe?.();
+      unsubscribeErrors?.();
     };
   }, []);
 
@@ -323,6 +342,10 @@ export default function App({ onShellRender }: AppProps = {}) {
   }
 
   async function handleFile(file: File) {
+    const requestId = importRequestRef.current + 1;
+    importRequestRef.current = requestId;
+    const isCurrent = () => importRequestRef.current === requestId;
+
     if (!isSupportedAsciiFile(file.name) && !isSupportedGuitarProFile(file.name)) {
       setImportMessage('That file type is not supported yet. Please choose .txt, .tab, .text, .gp3, .gp4, .gp5, .gpx, or .gp.');
       return;
@@ -332,6 +355,7 @@ export default function App({ onShellRender }: AppProps = {}) {
       const displayName = formatFileName(file.name);
       if (isSupportedGuitarProFile(file.name)) {
         const choices = await parseGuitarProTrackChoices(await file.arrayBuffer(), file.name);
+        if (!isCurrent()) return;
         if (choices.length === 0) {
           throw new Error(NO_COMPATIBLE_GUITAR_TRACK_WARNING);
         }
@@ -344,8 +368,10 @@ export default function App({ onShellRender }: AppProps = {}) {
         return;
       }
 
-      commitImportedTab(parseAsciiTab(await file.text(), file.name), displayName);
+      const text = await file.text();
+      if (isCurrent()) commitImportedTab(parseAsciiTab(text, file.name), displayName);
     } catch (error) {
+      if (!isCurrent()) return;
       const message = error instanceof Error ? error.message : 'The file could not be imported.';
       setImportMessage(message);
     }
@@ -374,6 +400,7 @@ export default function App({ onShellRender }: AppProps = {}) {
   function commitImportedTab(parsed: ImportedTab, displayName: string): void {
     const rejectionMessage = getImportRejectionMessage(parsed);
     if (rejectionMessage) throw new Error(rejectionMessage);
+    supersedePendingImport();
     setLoadedSessionSeed({
       tab: parsed,
       tempo: parsed.tempo.bpm,
@@ -382,7 +409,7 @@ export default function App({ onShellRender }: AppProps = {}) {
       playbackPosition: 0,
     });
     setCurrentTempo(parsed.tempo.bpm);
-    setCapo(0);
+    setCapo(clampCapo(parsed.tracks[0]?.capo ?? 0));
     setTranspose(0);
     setViewMode(defaultTabView);
     setHasPracticeScaleSelection(false);
@@ -392,12 +419,16 @@ export default function App({ onShellRender }: AppProps = {}) {
     setImportMessage(getImportSuccessMessage(parsed, displayName));
   }
 
+  function supersedePendingImport(): void {
+    importRequestRef.current += 1;
+    setPendingGuitarProImport(null);
+  }
+
   function selectGuitarProTrack(choice: GuitarProTrackChoice): void {
     const pendingImport = pendingGuitarProImport;
     if (!pendingImport) return;
     try {
       commitImportedTab(choice.tab, pendingImport.displayName);
-      setPendingGuitarProImport(null);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'The selected track could not be imported.';
       setImportMessage(message);
@@ -429,6 +460,7 @@ export default function App({ onShellRender }: AppProps = {}) {
   }
 
   function openLibraryItem(item: LibraryItem) {
+    supersedePendingImport();
     setLoadedSessionSeed({
       tab: item.tab,
       tempo: item.lastUsedTempo,
@@ -437,7 +469,7 @@ export default function App({ onShellRender }: AppProps = {}) {
       playbackPosition: item.lastPlaybackPosition,
     });
     setCurrentTempo(item.lastUsedTempo);
-    setCapo(0);
+    setCapo(clampCapo(item.tab.tracks[0]?.capo ?? 0));
     setTranspose(0);
     setViewMode(item.lastViewMode);
     setNeckOrientation(item.lastNeckOrientation);
@@ -484,8 +516,7 @@ export default function App({ onShellRender }: AppProps = {}) {
   }
 
   function handleRecordPractice(tabId: string, session: { bpm: number; durationMs: number }): void {
-    const result = recordLibraryPracticeSession(tabId, session);
-    setLibraryItems(result.items);
+    applyLibraryMutationResult(recordLibraryPracticeSession(tabId, session));
   }
 
   function handleExportTab(): void {
@@ -517,6 +548,10 @@ export default function App({ onShellRender }: AppProps = {}) {
     } else {
       setLibraryStatusMessage(result.error.message);
     }
+  }
+
+  function handleImportLibraryError(): void {
+    setLibraryStatusMessage('The backup file could not be read.');
   }
 
   function handleClearLibrary(): void {
@@ -662,6 +697,7 @@ export default function App({ onShellRender }: AppProps = {}) {
               onExportLibrary={handleExportLibrary}
               onFavoriteChange={changeLibraryItemFavorite}
               onImportLibrary={handleImportLibrary}
+            onImportLibraryError={handleImportLibraryError}
               onLocationChange={changeLibraryItemLocation}
               onOpen={openLibraryItem}
             />

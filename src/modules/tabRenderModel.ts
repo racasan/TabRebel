@@ -1,34 +1,20 @@
 import type { TabNoteEvent, ViewMode } from '../types/tab';
 import {
-  getTabBarNumberCells,
-  getTabBarNumberColumns,
+  getTabBarNumbersByRow,
   getTabBlockNumberRows,
   getTabGuideCells,
 } from '../utils/tabGuides';
-import {
-  getActiveTabCells,
-  getDisplayNotesForTabView,
-  getTabNoteCellKeys,
-} from '../utils/tabHighlight';
+import { getDisplayNotesForTabView, getTabNoteCellKeys } from '../utils/tabHighlight';
 import { getStickyStringLabelRows } from '../utils/tabStringLabels';
 
-export interface TabRenderLoopSelection {
-  key?: string;
-  selectedNotes: TabNoteEvent[];
-  startNotes: TabNoteEvent[];
-  endNotes: TabNoteEvent[];
-}
-
+/** One note character, or a run of identical filler characters that render the same way. */
 export interface TabRenderCell {
   readonly cellKey: string;
-  readonly char: string;
   readonly className: string;
-  readonly isLoopEnd: boolean;
-  readonly isLoopSelected: boolean;
-  readonly isLoopStart: boolean;
   readonly playableNoteId?: string;
   readonly sourceColumnIndex: number;
   readonly tabNoteId?: string;
+  readonly text: string;
 }
 
 export interface TabRenderLine {
@@ -50,12 +36,10 @@ export interface TabRenderModel {
 }
 
 export function buildTabRenderModel({
-  loopSelection,
   notes,
   text,
   viewMode,
 }: {
-  loopSelection?: TabRenderLoopSelection;
   notes: TabNoteEvent[];
   text: string;
   viewMode: ViewMode;
@@ -76,19 +60,9 @@ export function buildTabRenderModel({
   });
 
   const guideCells = getTabGuideCells(text);
-  const barNumberColumns = getTabBarNumberColumns(text);
+  const barNumbersByRow = getTabBarNumbersByRow(text);
   const blockNumberRows = getTabBlockNumberRows(text);
   const stickyStringLabelRows = getStickyStringLabelRows(text);
-  const loopSelectedCells = getActiveTabCells(
-    getDisplayNotesForTabView(loopSelection?.selectedNotes ?? [], viewMode),
-  );
-  const loopStartCells = getActiveTabCells(
-    getDisplayNotesForTabView(loopSelection?.startNotes ?? [], viewMode),
-  );
-  const loopEndCells = getActiveTabCells(
-    getDisplayNotesForTabView(loopSelection?.endNotes ?? [], viewMode),
-  );
-
   let timelineColumnCount = 1;
   const lines = text.split('\n').map((line, lineIndex): TabRenderLine => {
     const row = stickyStringLabelRows[lineIndex] ?? {
@@ -100,44 +74,44 @@ export function buildTabRenderModel({
     const visibleLine = shouldShowStickyLabel ? row.body : line;
     const columnOffset = shouldShowStickyLabel ? row.prefixLength : 0;
     const blockNumber = blockNumberRows.get(lineIndex);
-    const barNumberOffset = blockNumber ? (blockNumber - 1) * barNumberColumns.length : 0;
-    const barNumberCells = getTabBarNumberCells({
-      barNumberColumns,
-      barNumberOffset,
-      columnOffset,
-      visibleLength: visibleLine.length,
-    });
+    const barNumberCells = new Map(
+      [...(barNumbersByRow.get(lineIndex) ?? [])]
+        .map(([column, barNumber]): [number, number] => [column - columnOffset, barNumber]),
+    );
     timelineColumnCount = Math.max(timelineColumnCount, visibleLine.length);
 
-    const cells = visibleLine.split('').map((char, visibleColumnIndex): TabRenderCell => {
-      const sourceColumnIndex = visibleColumnIndex + columnOffset;
+    const cells: TabRenderCell[] = [];
+    let runStart = 0;
+    while (runStart < visibleLine.length) {
+      const char = visibleLine[runStart];
+      const sourceColumnIndex = runStart + columnOffset;
       const cellKey = `${lineIndex}:${sourceColumnIndex}`;
-      const tabNote = tabNoteCells.get(cellKey);
-      const playableNote = playableNoteCells.get(cellKey);
-      const isLoopSelected = loopSelectedCells.has(cellKey);
-      const isLoopStart = loopStartCells.has(cellKey);
-      const isLoopEnd = loopEndCells.has(cellKey);
-      const className = [
-        'tab-character',
-        char === '-' && shouldShowStickyLabel ? 'tab-string-dash' : '',
-        guideCells.has(cellKey) ? 'tab-guide-column' : '',
-        isLoopSelected ? 'loop-selected-note' : '',
-        isLoopStart ? 'loop-start-note' : '',
-        isLoopEnd ? 'loop-end-note' : '',
-      ].filter(Boolean).join(' ');
-
-      return {
-        cellKey,
-        char,
-        className,
-        isLoopEnd,
-        isLoopSelected,
-        isLoopStart,
-        playableNoteId: playableNote?.id,
-        sourceColumnIndex,
-        tabNoteId: tabNote?.id,
+      const isFiller = (column: number) => {
+        const key = `${lineIndex}:${column + columnOffset}`;
+        return visibleLine[column] === char && !tabNoteCells.has(key) && !guideCells.has(key);
       };
-    });
+
+      // Filler is most of a tab, so giving each dash its own element makes long tabs slow.
+      let runEnd = runStart + 1;
+      if ((char === '-' || char === ' ') && isFiller(runStart)) {
+        while (runEnd < visibleLine.length && isFiller(runEnd)) runEnd += 1;
+      }
+
+      cells.push({
+        cellKey,
+        className: [
+          'tab-character',
+          char === '-' && shouldShowStickyLabel ? 'tab-string-dash' : '',
+          guideCells.has(cellKey) ? 'tab-guide-column' : '',
+          runEnd - runStart > 1 ? 'tab-character-run' : '',
+        ].filter(Boolean).join(' '),
+        playableNoteId: playableNoteCells.get(cellKey)?.id,
+        sourceColumnIndex,
+        tabNoteId: tabNoteCells.get(cellKey)?.id,
+        text: visibleLine.slice(runStart, runEnd),
+      });
+      runStart = runEnd;
+    }
 
     return {
       barNumberCells,

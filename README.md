@@ -13,6 +13,8 @@ Grab the latest pre-built Windows release from the **[GitHub Releases page](http
 - **`TabRebel-Setup.exe`** — Standard Windows installer.
 - **`TabRebel-v0.1.0-win32-x64-portable.zip`** — Portable build (unzip and run `TabRebel.exe`, no installation needed).
 
+> **Newer fixes are not in this download yet.** The current release, v0.1.0, was built before the fixes listed under *Unreleased* in the [changelog](CHANGELOG.md). Until the next release, [build from source](#build-windows-desktop-executables) to get them.
+
 > **Windows SmartScreen note:** Pre-built Windows releases of TabRebel are currently unsigned. On first launch, Windows Defender SmartScreen may display *"Windows protected your PC"*. Click **More info → Run anyway** to start the app, or build directly from source below.
 
 ## Screenshots
@@ -33,6 +35,7 @@ Grab the latest pre-built Windows release from the **[GitHub Releases page](http
   - **Paste ASCII tab** directly via the *Paste ASCII tab* button or `Ctrl+V` on the Practice page.
   - Supports six-string ASCII tabs (`.txt`, `.tab`, `.text`) including alternate and open tunings.
   - Supports Guitar Pro files (`.gp3`, `.gp4`, `.gp5`, `.gpx`, `.gp`) with multi-track selection when a file contains multiple compatible six-string guitar parts.
+  - Reads Guitar Pro rests, ties, muted notes, tempo and time-signature changes, and capo. Guitar Pro bends, slides, and other playing techniques are not imported yet.
   - Supports Windows **"Open With"** and opening tab files directly from Explorer or the command line.
   - Rejects invalid files safely without replacing your currently loaded tab.
 - **Tab Display, Orientation & Export**
@@ -48,9 +51,9 @@ Grab the latest pre-built Windows release from the **[GitHub Releases page](http
   - Fixed-size six-string neck with **Player** and **Audience** views and automatic `0–12` / `13–24` fret paging.
   - Compact **B / G / T** (Both / Guitar Neck / Tab) view switcher in Play Control on desktop.
 - **Technique-Aware Playback, Audio & Metronome**
-  - Low-latency polyphonic **Synthetic Pluck** AudioWorklet with expressive synthesis for **bends**, **slides**, **hammer-ons / pull-offs**, **vibrato**, **natural harmonics**, and **ghost notes**.
+  - Low-latency polyphonic **Synthetic Pluck** AudioWorklet with expressive synthesis for **bends**, **slides**, **hammer-ons / pull-offs**, **vibrato**, **natural harmonics**, and **ghost notes** written in ASCII tabs.
   - Optional bundled CC0 **FreePats Clean Electric** guitar SoundFont.
-  - Independent Web Audio metronome with Guitar Pro time-signature support, count-in bars, and phase-preserving mute/unmute.
+  - Independent Web Audio metronome with count-in bars and phase-preserving mute/unmute. It follows Guitar Pro time signatures and tempo changes.
   - Tempo adjustment (`-1`, `+1`, `1/2`, `1/4`, reset) with live playback scaling.
 - **Tiny Loops, Named Loops & Speed Ramp**
   - Loop by **1 Bar**, **2 Bars**, **Phrase**, **Section**, keyboard markers (`[` / `]`), or mouse-dragged **Custom** marquee selection.
@@ -80,13 +83,13 @@ Press `?` in the app header at any time to view the shortcut reference:
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md) for planned features (including USB / MIDI foot pedal support) and experimental future ideas.
+See [CHANGELOG.md](CHANGELOG.md) for what has changed, and [ROADMAP.md](ROADMAP.md) for planned features (including USB / MIDI foot pedal support) and experimental future ideas.
 
 ## Development
 
 ### Prerequisites
 
-- Node.js 20+ and npm
+- Node.js 22.13 or newer and npm
 
 ### Install Dependencies
 

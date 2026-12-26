@@ -5,7 +5,15 @@ export interface PlaybackStep {
   id: string;
   startMs: number;
   notes: TabNoteEvent[];
+  /** Time until the next step, when the source specifies real note timing. */
+  durationMs?: number;
 }
+
+/**
+ * 'written' follows the note start times, including rests and overlapping notes.
+ * 'stepped' plays each step for its longest note, for ASCII tabs that have no rhythm.
+ */
+export type PlaybackTiming = 'stepped' | 'written';
 
 export interface PlaybackLoopRange {
   startStepIndex: number;
@@ -55,9 +63,14 @@ export interface PlaybackEngineState {
   steps: PlaybackStep[];
   subscribeToStepStart: (listener: PlaybackStepListener) => () => void;
   toggleLoop: () => void;
+  /** Stops and leaves the current loop range, if there is one. */
+  releaseRange: () => void;
 }
 
-export function buildPlaybackSteps(notes: TabNoteEvent[]): PlaybackStep[] {
+export function buildPlaybackSteps(
+  notes: TabNoteEvent[],
+  timing: PlaybackTiming = 'stepped',
+): PlaybackStep[] {
   const sortedNotes = [...notes].sort((a, b) => a.startMs - b.startMs || a.string - b.string);
   const groups = new Map<number, TabNoteEvent[]>();
 
@@ -68,11 +81,17 @@ export function buildPlaybackSteps(notes: TabNoteEvent[]): PlaybackStep[] {
   });
 
   return Array.from(groups.entries())
-    .map(([startMs, group], index) => ({
-      id: `step-${index}-${startMs}`,
-      startMs,
-      notes: group.sort((a, b) => a.string - b.string || a.fret - b.fret),
-    }));
+    .map(([startMs, group], index, entries) => {
+      const nextStartMs = entries[index + 1]?.[0];
+      return {
+        id: `step-${index}-${startMs}`,
+        startMs,
+        notes: group.sort((a, b) => a.string - b.string || a.fret - b.fret),
+        ...(timing === 'written' && nextStartMs !== undefined
+          ? { durationMs: nextStartMs - startMs }
+          : {}),
+      };
+    });
 }
 
 export function getPlaybackStepIntervalMs(tempo: number): number {
@@ -86,12 +105,15 @@ export function getCountInStepDurationMs(tempo: number, beatUnit = 4): number {
 }
 
 export function getPlaybackStepDurationMs(step: PlaybackStep | undefined, tempo: number, playbackRate = 1): number {
+  const rate = clampPlaybackRate(playbackRate);
+  if (step?.durationMs !== undefined) return step.durationMs / rate;
+
   const noteDurations = step?.notes
     .map((note) => note.durationMs)
     .filter((duration) => Number.isFinite(duration) && duration > 0) ?? [];
 
   const durationMs = noteDurations.length === 0 ? getPlaybackStepIntervalMs(tempo) : Math.max(...noteDurations);
-  return Math.round(durationMs / clampPlaybackRate(playbackRate));
+  return durationMs / rate;
 }
 
 export function clampPlaybackStep(stepIndex: number, stepCount: number): number {
@@ -164,8 +186,12 @@ export function getNextPlaybackStep({
   };
 }
 
-export function usePlaybackEngine(notes: TabNoteEvent[], tempo: number): PlaybackEngineState {
-  const steps = useMemo(() => buildPlaybackSteps(notes), [notes]);
+export function usePlaybackEngine(
+  notes: TabNoteEvent[],
+  tempo: number,
+  timing: PlaybackTiming = 'stepped',
+): PlaybackEngineState {
+  const steps = useMemo(() => buildPlaybackSteps(notes, timing), [notes, timing]);
   const stepListenersRef = useRef(new Set<PlaybackStepListener>());
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
   const [isLoopEnabled, setIsLoopEnabled] = useState(false);
@@ -184,9 +210,13 @@ export function usePlaybackEngine(notes: TabNoteEvent[], tempo: number): Playbac
   const playbackDeadlineStepRef = useRef<number | null>(null);
   const playbackTimingKeyRef = useRef('');
   const countInDeadlineRef = useRef<number | null>(null);
+  const isLoopEnabledRef = useRef(isLoopEnabled);
+  const loopEnabledBeforeRangeRef = useRef(false);
+  const hasReachedEndRef = useRef(false);
   currentStepIndexRef.current = currentStepIndex;
   isPlayingRef.current = isPlaying;
   loopRangeRef.current = loopRange;
+  isLoopEnabledRef.current = isLoopEnabled;
   const emitStepStart = useCallback((stepIndex: number, reason: PlaybackStepReason) => {
     const safeStepIndex = clampPlaybackStep(stepIndex, steps.length);
     const step = steps[safeStepIndex];
@@ -210,6 +240,17 @@ export function usePlaybackEngine(notes: TabNoteEvent[], tempo: number): Playbac
     playbackTimingKeyRef.current = '';
     countInDeadlineRef.current = null;
   }, []);
+  const cancelCountIn = useCallback(() => {
+    setCountInRemaining(0);
+    setIsCountingIn(false);
+  }, []);
+  // A range always loops, so leaving it restores the loop setting from before it started.
+  const clearLoopRange = useCallback(() => {
+    if (loopRangeRef.current === null) return;
+    loopRangeRef.current = null;
+    setLoopRange(null);
+    setIsLoopEnabled(loopEnabledBeforeRangeRef.current);
+  }, []);
 
   useEffect(() => {
     setCurrentStepIndex((index) => clampPlaybackStep(index, steps.length));
@@ -218,7 +259,9 @@ export function usePlaybackEngine(notes: TabNoteEvent[], tempo: number): Playbac
 
   useEffect(() => {
     if (!isPlaying || steps.length === 0) {
-      invalidatePlaybackClock();
+      playbackDeadlineRef.current = null;
+      playbackDeadlineStepRef.current = null;
+      playbackTimingKeyRef.current = '';
       return undefined;
     }
 
@@ -259,6 +302,7 @@ export function usePlaybackEngine(notes: TabNoteEvent[], tempo: number): Playbac
         emitStepStart(next.nextStepIndex, 'natural');
       } else {
         invalidatePlaybackClock();
+        hasReachedEndRef.current = true;
       }
       isPlayingRef.current = next.shouldContinuePlaying;
       currentStepIndexRef.current = next.nextStepIndex;
@@ -310,6 +354,7 @@ export function usePlaybackEngine(notes: TabNoteEvent[], tempo: number): Playbac
   const seek = useCallback(
     (stepIndex: number) => {
       invalidatePlaybackClock();
+      hasReachedEndRef.current = false;
       const nextStepIndex = clampPlaybackStep(stepIndex, steps.length);
       if (isPlayingRef.current) emitStepStart(nextStepIndex, 'seek');
       currentStepIndexRef.current = nextStepIndex;
@@ -320,18 +365,24 @@ export function usePlaybackEngine(notes: TabNoteEvent[], tempo: number): Playbac
   );
 
   const play = useCallback(() => {
+    const shouldStartOver = hasReachedEndRef.current;
+    hasReachedEndRef.current = false;
     invalidatePlaybackClock();
-    loopRangeRef.current = null;
-    setLoopRange(null);
+    cancelCountIn();
+    clearLoopRange();
     setPlaybackRateState(1);
     setCompletedLoopCount(0);
     setTransportRevision((revision) => revision + 1);
     if (steps.length > 0) {
+      if (shouldStartOver) {
+        currentStepIndexRef.current = 0;
+        setCurrentStepIndex(0);
+      }
       emitStepStart(currentStepIndexRef.current, 'play');
       isPlayingRef.current = true;
       setIsPlaying(true);
     }
-  }, [emitStepStart, invalidatePlaybackClock, steps.length]);
+  }, [cancelCountIn, clearLoopRange, emitStepStart, invalidatePlaybackClock, steps.length]);
 
   const playRange = useCallback((
     range: PlaybackLoopRange,
@@ -340,10 +391,12 @@ export function usePlaybackEngine(notes: TabNoteEvent[], tempo: number): Playbac
     nextCountInBeatUnit = 4,
   ) => {
       invalidatePlaybackClock();
+      hasReachedEndRef.current = false;
       if (steps.length === 0) return;
       const startStepIndex = clampPlaybackStep(Math.min(range.startStepIndex, range.endStepIndex), steps.length);
       const endStepIndex = clampPlaybackStep(Math.max(range.startStepIndex, range.endStepIndex), steps.length);
       const nextLoopRange = { startStepIndex, endStepIndex };
+      if (loopRangeRef.current === null) loopEnabledBeforeRangeRef.current = isLoopEnabledRef.current;
       loopRangeRef.current = nextLoopRange;
       setLoopRange(nextLoopRange);
       setIsLoopEnabled(true);
@@ -360,12 +413,11 @@ export function usePlaybackEngine(notes: TabNoteEvent[], tempo: number): Playbac
         setIsPlaying(false);
         return;
       }
-      setCountInRemaining(0);
-      setIsCountingIn(false);
+      cancelCountIn();
       emitStepStart(startStepIndex, 'range');
       isPlayingRef.current = true;
       setIsPlaying(true);
-  }, [emitStepStart, invalidatePlaybackClock, steps.length]);
+  }, [cancelCountIn, emitStepStart, invalidatePlaybackClock, steps.length]);
 
   const pause = useCallback(() => {
     invalidatePlaybackClock();
@@ -374,12 +426,17 @@ export function usePlaybackEngine(notes: TabNoteEvent[], tempo: number): Playbac
     setIsCountingIn(false);
   }, [invalidatePlaybackClock]);
 
+  const releaseRange = useCallback(() => {
+    if (loopRangeRef.current === null) return;
+    pause();
+    clearLoopRange();
+  }, [clearLoopRange, pause]);
+
   const restart = useCallback((resetLoopRange = false) => {
     invalidatePlaybackClock();
-    if (resetLoopRange) {
-      loopRangeRef.current = null;
-      setLoopRange(null);
-    }
+    hasReachedEndRef.current = false;
+    cancelCountIn();
+    if (resetLoopRange) clearLoopRange();
     const restartStepIndex = resetLoopRange ? 0 : (loopRangeRef.current?.startStepIndex ?? 0);
     currentStepIndexRef.current = restartStepIndex;
     setCurrentStepIndex(restartStepIndex);
@@ -390,7 +447,7 @@ export function usePlaybackEngine(notes: TabNoteEvent[], tempo: number): Playbac
       isPlayingRef.current = true;
       setIsPlaying(true);
     }
-  }, [emitStepStart, invalidatePlaybackClock, steps.length]);
+  }, [cancelCountIn, clearLoopRange, emitStepStart, invalidatePlaybackClock, steps.length]);
 
   const setPlaybackRate = useCallback((nextPlaybackRate: number) => {
     invalidatePlaybackClock();
@@ -399,17 +456,16 @@ export function usePlaybackEngine(notes: TabNoteEvent[], tempo: number): Playbac
 
   const stop = useCallback(() => {
     invalidatePlaybackClock();
+    hasReachedEndRef.current = false;
     isPlayingRef.current = false;
     currentStepIndexRef.current = 0;
-    loopRangeRef.current = null;
     setIsPlaying(false);
-    setIsCountingIn(false);
-    setCountInRemaining(0);
+    cancelCountIn();
     setCurrentStepIndex(0);
-    setLoopRange(null);
+    clearLoopRange();
     setCompletedLoopCount(0);
     setTransportRevision((revision) => revision + 1);
-  }, [invalidatePlaybackClock]);
+  }, [cancelCountIn, clearLoopRange, invalidatePlaybackClock]);
 
   const stepBackward = useCallback(
     () => seek(currentStepIndexRef.current - 1),
@@ -437,6 +493,7 @@ export function usePlaybackEngine(notes: TabNoteEvent[], tempo: number): Playbac
     play,
     playRange,
     pause,
+    releaseRange,
     restart,
     seek,
     setPlaybackRate,
@@ -458,6 +515,7 @@ export function usePlaybackEngine(notes: TabNoteEvent[], tempo: number): Playbac
     play,
     playbackRate,
     playRange,
+    releaseRange,
     restart,
     seek,
     setPlaybackRate,

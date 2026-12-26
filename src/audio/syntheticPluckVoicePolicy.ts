@@ -10,6 +10,29 @@ export const SYNTHETIC_PLUCK_ENVELOPE_POLICY = {
 export const MAX_SYNTHETIC_PLUCK_VOICES = 18;
 
 const MIN_SUPPORTED_FREQUENCY_HZ = 20;
+const MIN_ALLPASS_DELAY_SAMPLES = 0.1;
+
+export interface SyntheticPluckTuning {
+  allpassCoefficient: number;
+  delayLength: number;
+}
+
+/**
+ * Splits one pitch period into whole delay-line samples and an all-pass fraction. Averaging
+ * a sample with the one after it already shortens the loop by half a sample.
+ */
+export function getSyntheticPluckTuning(frequency: number, sampleRate: number): SyntheticPluckTuning {
+  const loopSamples = sampleRate / frequency + 0.5;
+  const delayLength = Math.max(2, Math.floor(loopSamples - MIN_ALLPASS_DELAY_SAMPLES));
+  const allpassDelay = Math.max(MIN_ALLPASS_DELAY_SAMPLES, loopSamples - delayLength);
+  const angularFrequency = (2 * Math.PI * frequency) / sampleRate;
+  return {
+    allpassCoefficient:
+      Math.sin((angularFrequency * (1 - allpassDelay)) / 2)
+      / Math.sin((angularFrequency * (1 + allpassDelay)) / 2),
+    delayLength,
+  };
+}
 
 export interface SyntheticPluckVoiceSlotState {
   active: boolean;

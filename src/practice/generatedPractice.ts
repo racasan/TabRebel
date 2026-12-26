@@ -50,8 +50,12 @@ export function generatePracticeExercise({
   const noteCount = barCount * NOTES_PER_BAR;
   const durationMs = getEighthNoteDurationMs(tempo);
   const scaleNotes = getExerciseScaleNotes(root, exerciseScaleType);
-  const patternIndexes = getPatternDegreeIndexes(mode, noteCount, getScaleToneNames(root, exerciseScaleType).length);
-  const markers = resolvePatternMarkers(patternIndexes, scaleNotes);
+  const markers = mode === 'scale-run'
+    ? resolvePatternMarkers(
+        getScaleRunIndexes(noteCount, getScaleToneNames(root, exerciseScaleType).length),
+        scaleNotes,
+      )
+    : getSequenceMarkers(mode, noteCount, scaleNotes);
 
   return {
     title: `${barCount} ${barCount === 1 ? 'bar' : 'bars'} ${getExerciseModeLabel(mode)}`,
@@ -123,7 +127,7 @@ export function clampBars(bars: number): number {
 
 function getEighthNoteDurationMs(tempo: number): number {
   const safeTempo = Math.min(260, Math.max(30, Math.round(Number.isFinite(tempo) ? tempo : 120)));
-  return Math.round(30_000 / safeTempo);
+  return Math.round((30_000 / safeTempo) * 1000) / 1000;
 }
 
 function getExerciseScaleNotes(root: ScaleRoot, scaleType: Exclude<ScaleType, 'off'>): ExerciseScaleMarker[] {
@@ -153,10 +157,48 @@ function getExerciseModeLabel(mode: GeneratedExerciseMode) {
   return 'scale run';
 }
 
-function getPatternDegreeIndexes(mode: GeneratedExerciseMode, noteCount: number, scaleLength: number): number[] {
-  if (mode === 'interval-thirds') return getIntervalThirdIndexes(noteCount, scaleLength);
-  if (mode === 'four-note-sequence') return getFourNoteSequenceIndexes(noteCount, scaleLength);
-  return getScaleRunIndexes(noteCount, scaleLength);
+const SEQUENCES: Record<Exclude<GeneratedExerciseMode, 'scale-run'>, { offsets: number[]; stride: number }> = {
+  'interval-thirds': { offsets: [0, 2], stride: 1 },
+  'four-note-sequence': { offsets: [0, 1, 2, 3], stride: 2 },
+};
+
+/**
+ * Repeats a small shape up the scale from the lowest root, then back down when it runs out
+ * of notes, so every repeat keeps the same intervals.
+ */
+function getSequenceMarkers(
+  mode: Exclude<GeneratedExerciseMode, 'scale-run'>,
+  noteCount: number,
+  scaleNotes: ExerciseScaleMarker[],
+): ExerciseScaleMarker[] {
+  const { offsets, stride } = SEQUENCES[mode];
+  const ladder = getScaleLadder(scaleNotes);
+  const lastRepeat = Math.max(0, Math.floor((ladder.length - 1 - offsets[offsets.length - 1]) / stride));
+
+  return Array.from({ length: noteCount }, (_, index) => {
+    const repeat = getBouncedIndex(Math.floor(index / offsets.length), lastRepeat);
+    return ladder[repeat * stride + offsets[index % offsets.length]];
+  });
+}
+
+/** One marker per pitch, from the lowest root up, at the lowest fret that plays it. */
+function getScaleLadder(scaleNotes: ExerciseScaleMarker[]): ExerciseScaleMarker[] {
+  const lowestRoot = scaleNotes.find((marker) => marker.degreeIndex === 0) ?? scaleNotes[0];
+  const markerByMidi = new Map<number, ExerciseScaleMarker>();
+  scaleNotes.forEach((marker) => {
+    const current = markerByMidi.get(marker.midi);
+    if (marker.midi >= lowestRoot.midi && (!current || marker.fret < current.fret)) {
+      markerByMidi.set(marker.midi, marker);
+    }
+  });
+  return [...markerByMidi.values()].sort((a, b) => a.midi - b.midi);
+}
+
+/** Counts 0, 1, ... last, ... 1, 0, 1, ... */
+function getBouncedIndex(index: number, last: number): number {
+  if (last === 0) return 0;
+  const position = index % (last * 2);
+  return position <= last ? position : last * 2 - position;
 }
 
 function resolvePatternMarkers(patternIndexes: number[], scaleNotes: ExerciseScaleMarker[]) {
@@ -203,25 +245,5 @@ function getScaleRunIndexes(noteCount: number, scaleLength: number): number[] {
     if (index < firstHalfCount) return index % octaveScaleLength;
     const position = (index - firstHalfCount) % octaveScaleLength;
     return position === 0 ? scaleLength : scaleLength - position;
-  });
-}
-
-function getIntervalThirdIndexes(noteCount: number, scaleLength: number): number[] {
-  if (scaleLength <= 1) return Array.from({ length: noteCount }, () => 0);
-
-  return Array.from({ length: noteCount }, (_, index) => {
-    const pairIndex = Math.floor(index / 2);
-    const offset = index % 2 === 0 ? 0 : 2;
-    return (pairIndex + offset) % scaleLength;
-  });
-}
-
-function getFourNoteSequenceIndexes(noteCount: number, scaleLength: number): number[] {
-  if (scaleLength <= 1) return Array.from({ length: noteCount }, () => 0);
-
-  return Array.from({ length: noteCount }, (_, index) => {
-    const groupIndex = Math.floor(index / 4);
-    const stepInGroup = index % 4;
-    return (groupIndex * 2 + stepInGroup) % scaleLength;
   });
 }

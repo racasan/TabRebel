@@ -2,7 +2,11 @@ import type { StringNumber, TabNoteEvent } from '../types/tab';
 import { getOpenStringMidi } from './guitarTuning';
 import syntheticPluckWorkletUrl from './syntheticPluck.worklet.ts?worker&url';
 import type { SyntheticPluckVoiceMessage } from './syntheticPluck.worklet';
-import { SYNTHETIC_PLUCK_ENVELOPE_POLICY } from './syntheticPluckVoicePolicy';
+import {
+  getSyntheticPluckAudibleFrameCount,
+  getSyntheticPluckTuning,
+  SYNTHETIC_PLUCK_ENVELOPE_POLICY,
+} from './syntheticPluckVoicePolicy';
 
 interface FrequencyInput {
   string: StringNumber;
@@ -54,9 +58,8 @@ export function createPluckedStringSamples({
   isLegato = false,
   noise = Math.random,
 }: PluckedStringInput): Float32Array {
-  const totalDurationSeconds = durationSeconds + SYNTHETIC_PLUCK_ENVELOPE.releaseSeconds;
-  const sampleCount = Math.max(1, Math.floor(sampleRate * totalDurationSeconds));
-  const delayLength = Math.max(2, Math.round(sampleRate / frequency));
+  const sampleCount = getSyntheticPluckAudibleFrameCount(durationSeconds, sampleRate);
+  const { allpassCoefficient, delayLength } = getSyntheticPluckTuning(frequency, sampleRate);
   const delayLine = new Float32Array(delayLength);
   let smooth = 0;
   for (let index = 0; index < delayLength; index += 1) {
@@ -90,6 +93,8 @@ export function createPluckedStringSamples({
   let inDecay = false;
   let releaseGain = releaseStartGain;
   let inRelease = false;
+  let previousFiltered = 0;
+  let allpassOutput = 0;
 
   for (let index = 0; index < sampleCount; index += 1) {
     const current = delayLine[delayIndex];
@@ -125,33 +130,14 @@ export function createPluckedStringSamples({
 
     const sample = current * envelope * OUTPUT_GAIN;
     samples[index] = sample > 1 ? 1 : sample < -1 ? -1 : sample;
-    delayLine[delayIndex] = ((current + next) * 0.5) * decayFactor;
+    const filtered = ((current + next) * 0.5) * decayFactor;
+    allpassOutput = allpassCoefficient * (filtered - allpassOutput) + previousFiltered;
+    previousFiltered = filtered;
+    delayLine[delayIndex] = allpassOutput;
     delayIndex = nextIndex;
   }
 
   return samples;
-}
-
-export function getSyntheticPluckEnvelopeGain(
-  elapsedSeconds: number,
-  noteDurationSeconds: number,
-): number {
-  const elapsed = Math.max(0, Number.isFinite(elapsedSeconds) ? elapsedSeconds : 0);
-  const noteDuration = Math.max(
-    SYNTHETIC_PLUCK_ENVELOPE.attackSeconds,
-    Number.isFinite(noteDurationSeconds) ? noteDurationSeconds : 0,
-  );
-
-  if (elapsed <= noteDuration) {
-    return getHeldSyntheticPluckEnvelopeGain(elapsed);
-  }
-
-  const releaseElapsed = elapsed - noteDuration;
-  if (releaseElapsed >= SYNTHETIC_PLUCK_ENVELOPE.releaseSeconds) return 0;
-
-  const releaseStartGain = getHeldSyntheticPluckEnvelopeGain(noteDuration);
-  const releaseProgress = releaseElapsed / SYNTHETIC_PLUCK_ENVELOPE.releaseSeconds;
-  return releaseStartGain * decibelsToGain(SILENCE_DECIBELS * releaseProgress);
 }
 
 function getHeldSyntheticPluckEnvelopeGain(elapsedSeconds: number): number {
@@ -170,6 +156,16 @@ function getHeldSyntheticPluckEnvelopeGain(elapsedSeconds: number): number {
 
 function decibelsToGain(decibels: number): number {
   return 10 ** (decibels / 20);
+}
+
+/**
+ * Semitones a natural harmonic sounds above its fretted note. Fret 12 rings an octave above
+ * the open string (no shift), fret 7 an octave and a fifth, and fret 5 two octaves.
+ */
+export function getNaturalHarmonicShift(note: Pick<TabNoteEvent, 'fret' | 'techniques'>): number {
+  if (!note.techniques?.some((technique) => technique.type === 'natural-harmonic')) return 0;
+  if (note.fret === 5) return 19;
+  return note.fret === 7 ? 12 : 0;
 }
 
 export function getPlayableAudioNotes(activeNotes: TabNoteEvent[]): TabNoteEvent[] {
@@ -210,15 +206,7 @@ export function buildSyntheticPluckVoiceMessage(
     technique.type === 'slide-up' || technique.type === 'slide-down',
   );
 
-  // Natural harmonics at fret 12 ring an octave above open (same pitch as fret 12),
-  // fret 7 rings an octave + fifth (+19 semitones), fret 5 rings two octaves (+24 semitones).
-  let harmonicShift = 0;
-  if (isHarmonic) {
-    if (note.fret === 5) harmonicShift = 19;
-    else if (note.fret === 7) harmonicShift = 12;
-  }
-
-  const frequency = getNoteFrequency(note, tuningMidi, pitchShiftSemitones + harmonicShift);
+  const frequency = getNoteFrequency(note, tuningMidi, pitchShiftSemitones + getNaturalHarmonicShift(note));
 
   let targetFrequency: number | undefined;
   if (bendTechnique) {

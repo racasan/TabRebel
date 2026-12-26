@@ -26,7 +26,7 @@ export function buildExportTabText(
   const chordLines = tab.chordDiagrams && tab.chordDiagrams.length > 0
     ? [
         '',
-        `Chords: ${tab.chordDiagrams.map((chord) => `${chord.name} (${chord.frets.join('')})`).join('  ')}`,
+        `Chords: ${tab.chordDiagrams.map((chord) => `${chord.name} (${chord.frets.map((fret) => fret ?? 'x').join('')})`).join('  ')}`,
       ]
     : [];
 

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ClipboardPaste, Music } from 'lucide-react';
 import { useGuitarAudio, type GuitarNotePosition } from '../audio/guitarAudio';
 import { getEffectivePitchShift, resolveTuningOpenMidi } from '../audio/guitarTuning';
-import { getTimeSignatureForMeasure, shouldPlayMetronome } from '../audio/metronome';
+import { getTempoAtStep, getTimeSignatureForMeasure, shouldPlayMetronome } from '../audio/metronome';
 import type { GuitarTone } from '../audio/guitarTone';
 import { usePlaybackEngine } from '../playback/playbackEngine';
 import {
@@ -20,10 +20,10 @@ import type {
   NeckOrientation,
   PracticeStats,
   SavedLoop,
+  TabNoteEvent,
   ViewMode,
 } from '../types/tab';
 import { getUpcomingOnionSkinNotes } from '../utils/tabHighlight';
-import { getTabVisualBarBoundaryColumns } from '../utils/tabGuides';
 import { usePlaybackKeyboardShortcuts } from '../utils/keyboardShortcuts';
 import { CapoTransposeModule } from './CapoTransposeModule';
 import { GuitarNeckModule } from './GuitarNeckModule';
@@ -118,6 +118,7 @@ interface ImportedTabSessionHostProps {
   onOpenSupplemental: () => void;
 }
 
+const EMPTY_NOTES: TabNoteEvent[] = [];
 const EMPTY_ONION_SKIN_NOTES: ReturnType<typeof getUpcomingOnionSkinNotes> = [];
 const MIN_PRACTICE_RECORD_MS = 3000;
 
@@ -198,8 +199,12 @@ export function ImportedTabSessionHost({
   const [practiceVisualization, setPracticeVisualization] = useState<PracticeVisualization>(
     DEFAULT_DESKTOP_PRACTICE_VISUALIZATION,
   );
-  const notes = activeTrack?.notes ?? [];
-  const playback = usePlaybackEngine(notes, currentTempo);
+  const notes = activeTrack?.notes ?? EMPTY_NOTES;
+  const playback = usePlaybackEngine(
+    notes,
+    currentTempo,
+    currentTab?.sourceFormat === 'guitar-pro' ? 'written' : 'stepped',
+  );
   useGuitarAudio(
     playback,
     isSoundEnabled,
@@ -245,13 +250,22 @@ export function ImportedTabSessionHost({
     flushPracticeSession();
   }, [currentTab?.id, currentTempo, playback.isPlaying]);
 
-  useEffect(() => () => flushPracticeSession(), []);
+  // Closing the window does not unmount React, so the session is also saved on pagehide.
+  useEffect(() => {
+    window.addEventListener('pagehide', flushPracticeSession);
+    return () => {
+      window.removeEventListener('pagehide', flushPracticeSession);
+      flushPracticeSession();
+    };
+  }, []);
 
   const activeMeasure = playback.steps[playback.currentStepIndex]?.notes[0]?.measure ?? 1;
   const activeTimeSignature = getTimeSignatureForMeasure(
     currentTab?.timeSignatures,
     activeMeasure,
   );
+
+  const activeTempo = getTempoAtStep(currentTab, playback.steps[playback.currentStepIndex], currentTempo);
 
   function getPracticePlaybackRate(tempo = currentTempo): number {
     if (!currentTab || currentTab.tempo.bpm <= 0) return 1;
@@ -296,7 +310,8 @@ export function ImportedTabSessionHost({
 
   useEffect(() => {
     if (activePage !== 'practice' && activePage !== 'tiny-loops') playback.pause();
-  }, [activePage, playback.pause]);
+    if (activePage !== 'tiny-loops') playback.releaseRange();
+  }, [activePage, playback.pause, playback.releaseRange]);
 
   useEffect(() => {
     if (previousTone.current === guitarTone) return;
@@ -310,9 +325,6 @@ export function ImportedTabSessionHost({
       preset: 'one-bar',
       currentStepIndex: 0,
       steps: playback.steps,
-      visualBarBoundaryColumns: currentTab.sourceFormat === 'guitar-pro'
-        ? getTabVisualBarBoundaryColumns(currentTab.tabText)
-        : undefined,
     });
     onTinyLoopPresetChange('one-bar');
     onTinyLoopSelectionChange(range ? createPresetLoopSelection(range, 'one-bar') : null);
@@ -422,7 +434,7 @@ export function ImportedTabSessionHost({
           beatsPerMeasure: activeTimeSignature.numerator,
           resetKey: playback.transportRevision,
           running: playback.isCountingIn || playback.isPlaying,
-          tempo: currentTempo,
+          tempo: activeTempo,
           volume: metronomeVolume,
         }}
         playback={playback}
@@ -514,7 +526,6 @@ export function ImportedTabSessionHost({
           isLeftHanded={isLeftHanded}
           neckOrientation={neckOrientation}
           scaleRoot={scaleRoot}
-          scaleType={scaleType}
           viewMode={viewMode}
           isAutoScrollEnabled={isAutoScrollEnabled}
           preset={tinyLoopPreset}

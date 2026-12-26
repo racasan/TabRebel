@@ -29,6 +29,7 @@ export interface LibraryPageProps {
   onExportLibrary?: () => void;
   onFavoriteChange: (id: string, isFavorite: boolean) => void;
   onImportLibrary?: (rawJson: string) => void;
+  onImportLibraryError?: () => void;
   onLocationChange: (id: string, sourceLocation: string) => void;
   onOpen: (item: LibraryItem) => void;
 }
@@ -53,6 +54,7 @@ export function LibraryPage({
   onExportLibrary,
   onFavoriteChange,
   onImportLibrary,
+  onImportLibraryError,
   onLocationChange,
   onOpen,
 }: LibraryPageProps) {
@@ -86,7 +88,13 @@ export function LibraryPage({
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
     if (!file || !onImportLibrary) return;
-    const content = await file.text();
+    let content: string;
+    try {
+      content = await file.text();
+    } catch {
+      onImportLibraryError?.();
+      return;
+    }
     onImportLibrary(content);
   }
 

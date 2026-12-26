@@ -41,6 +41,23 @@ describe('buildPlaybackSteps', () => {
   });
 });
 
+describe('written playback timing', () => {
+  const durations = (notes: TabNoteEvent[]) => buildPlaybackSteps(notes, 'written')
+    .map((step) => getPlaybackStepDurationMs(step, 120));
+
+  it('waits through rests between notes', () => {
+    expect(durations([note('a', 0, 1, 1), note('b', 1000, 1, 2)])).toEqual([1000, 500]);
+  });
+
+  it('does not stall on a long note that rings under shorter ones', () => {
+    expect(durations([
+      { ...note('bass', 0, 6, 0), durationMs: 2000 },
+      note('a', 0, 1, 1),
+      note('b', 500, 1, 2),
+    ])).toEqual([500, 500]);
+  });
+});
+
 describe('getPlaybackStepIntervalMs', () => {
   it('converts tempo to one beat per playback step', () => {
     expect(getPlaybackStepIntervalMs(120)).toBe(500);

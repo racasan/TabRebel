@@ -8,8 +8,6 @@ function baseTab(overrides: Partial<ImportedTab>): ImportedTab {
     title: 'Song',
     sourceFileName: 'song.txt',
     sourceFormat: 'ascii',
-    originalText: '',
-    flippedText: '',
     tabText: '',
     flippedTabText: '',
     supplementalText: '',
@@ -61,18 +59,20 @@ describe('getImportSuccessMessage', () => {
     });
 
     expect(getImportSuccessMessage(tab, 'song.gp4')).toBe(
-      'Imported song.gp4. Track: Lead Guitar. Tempo: 96 BPM. Notes: 1. 1 import note to review.',
+      'Imported song.gp4. Track: Lead Guitar. Tempo: 96 BPM. Notes: 1. '
+      + 'Imported the first compatible six-string track. 2 additional track(s) are hidden for now.',
     );
   });
 
   it('summarizes ASCII imports by detected tab block count', () => {
     const tab = baseTab({
+      warnings: ['Tempo was not found.'],
       blocks: [
         { id: 'block-1', startLine: 0, endLine: 5, lines: [], stringOrder: [1, 2, 3, 4, 5, 6] },
         { id: 'block-2', startLine: 7, endLine: 12, lines: [], stringOrder: [1, 2, 3, 4, 5, 6] },
       ],
     });
 
-    expect(getImportSuccessMessage(tab, 'song.txt')).toBe('Imported song.txt with 2 tab blocks.');
+    expect(getImportSuccessMessage(tab, 'song.txt')).toBe('Imported song.txt with 2 tab blocks. Tempo was not found.');
   });
 });

@@ -1,9 +1,10 @@
-import { act, Profiler, type ProfilerOnRenderCallback } from 'react';
+import { act, Profiler, StrictMode, type ProfilerOnRenderCallback } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App, { GuitarNeck } from './App';
 import {
+  buildSyntheticGuitarProBinary,
   createSyntheticGp3NoGuitarBuffer,
   createSyntheticGp4MultiTrackBuffer,
   createSyntheticGp4SingleTrackBuffer,
@@ -11,7 +12,6 @@ import {
 import {
   loadLibrary,
   saveLibraryItem,
-  updateLibraryItemFavorite,
   updateLibraryItemSourceLocation,
 } from './storage/libraryStore';
 import {
@@ -48,8 +48,6 @@ function makeImportedTab(id: string, title: string): ImportedTab {
     title,
     sourceFileName: `${title}.tab`,
     sourceFormat: 'ascii',
-    originalText: 'e|--0--3--|\nB|---------|\nG|---------|\nD|---------|\nA|---------|\nE|---------|',
-    flippedText: 'E|---------|\nA|---------|\nD|---------|\nG|---------|\nB|---------|\ne|--0--3--|',
     tabText: 'e|--0--3--|\nB|---------|\nG|---------|\nD|---------|\nA|---------|\nE|---------|',
     flippedTabText: 'E|---------|\nA|---------|\nD|---------|\nG|---------|\nB|---------|\ne|--0--3--|',
     supplementalText: '',
@@ -239,6 +237,125 @@ describe('App startup state', () => {
 
 describe('Desktop and browser file import', () => {
   const asciiTab = 'e|--0--3--|\nB|---------|\nG|---------|\nD|---------|\nA|---------|\nE|---------|';
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<T>((onResolve, onReject) => {
+      resolve = onResolve;
+      reject = onReject;
+    });
+    return { promise, reject, resolve };
+  }
+
+  function fileWithText(name: string, text: Promise<string>): File {
+    const file = new File([''], name);
+    Object.defineProperty(file, 'text', { value: () => text });
+    return file;
+  }
+
+  it.each(['resolves', 'rejects'] as const)('ignores a slow import that %s after a newer one', async (outcome) => {
+    const { container, root } = renderInteractiveApp();
+    const slow = deferred<string>();
+
+    await dropFile(container, fileWithText('slow.tab', slow.promise));
+    await dropFile(container, fileWithText('fast.tab', Promise.resolve(asciiTab)));
+    await act(async () => {
+      if (outcome === 'resolves') slow.resolve(asciiTab);
+      else slow.reject(new Error('Slow file failed.'));
+    });
+
+    expect(container.querySelector('.current-tab-summary h2')?.textContent).toBe('fast');
+    expect(container.textContent).not.toContain('Slow file failed.');
+    act(() => root.unmount());
+  });
+
+  it('keeps a library tab that was opened while a file was still loading', async () => {
+    saveLibraryItem(makeImportedTab('opened-meanwhile', 'Opened Meanwhile'), 120, 'normal', 'player', 0);
+    const { container, root, clickButtonContaining } = renderInteractiveApp();
+    const slow = deferred<string>();
+
+    await dropFile(container, fileWithText('slow.tab', slow.promise));
+    clickButtonContaining('Opened Meanwhile');
+    await act(async () => slow.resolve(asciiTab));
+
+    expect(container.querySelector('.current-tab-summary h2')?.textContent).toBe('Opened Meanwhile');
+    act(() => root.unmount());
+  });
+
+  it('opens the launch file once when React runs effects twice', async () => {
+    const getInitialTabFile = vi.fn()
+      .mockResolvedValueOnce({ name: 'launch.tab', data: new TextEncoder().encode(asciiTab) })
+      .mockResolvedValue(null);
+    Object.defineProperty(window, 'tabRebelDesktop', { configurable: true, value: { getInitialTabFile } });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+
+    await act(async () => root.render(<StrictMode><App /></StrictMode>));
+
+    expect(getInitialTabFile).toHaveBeenCalledOnce();
+    expect(container.querySelector('.current-tab-summary h2')?.textContent).toBe('launch');
+    act(() => root.unmount());
+  });
+
+  it('reports launch files and later files that cannot be read', async () => {
+    const listeners: Array<(message: string) => void> = [];
+    Object.defineProperty(window, 'tabRebelDesktop', {
+      configurable: true,
+      value: {
+        getInitialTabFile: vi.fn().mockRejectedValue(new Error('EACCES')),
+        onTabFileError: (listener: (message: string) => void) => {
+          listeners.push(listener);
+          return () => undefined;
+        },
+      },
+    });
+    const { container, root } = renderInteractiveApp();
+    await act(async () => undefined);
+    expect(container.textContent).toContain('The tab file used to open TabRebel could not be read.');
+
+    act(() => listeners[0]('The selected tab file could not be read.'));
+    expect(container.textContent).toContain('The selected tab file could not be read.');
+    act(() => root.unmount());
+  });
+
+  it('starts with the readable tabs when a stored item is damaged', () => {
+    saveLibraryItem(makeImportedTab('good', 'Good Riff'), 120, 'normal', 'player', 0);
+    const stored = JSON.parse(localStorage.getItem('tabrebel.library.v1') ?? '[]');
+    localStorage.setItem('tabrebel.library.v1', JSON.stringify([{ id: 'bad', title: 'Bad', tab: {} }, ...stored]));
+    const { container, root } = renderInteractiveApp();
+
+    expect(container.textContent).toContain('Good Riff');
+    expect(container.textContent).toContain('1 damaged saved tab was skipped.');
+    act(() => root.unmount());
+  });
+
+  it('shows a message when a backup file cannot be read', async () => {
+    const { container, root, clickTab } = renderInteractiveApp();
+    clickTab('Library');
+    const input = container.querySelector<HTMLInputElement>('.library-backup-actions input[type="file"]');
+    if (!input) throw new Error('The backup input is missing.');
+    Object.defineProperty(input, 'files', {
+      value: [fileWithText('backup.json', Promise.reject(new Error('read failed')))],
+    });
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+
+    expect(container.textContent).toContain('The backup file could not be read.');
+    act(() => root.unmount());
+  });
+
+  it('applies the capo from an imported Guitar Pro file', async () => {
+    const { container, root } = renderInteractiveApp();
+    await dropFile(container, guitarProFixtureFile('capo.gp4', buildSyntheticGuitarProBinary({
+      version: 'gp4',
+      title: 'Capo Song',
+      tracks: [{ name: 'Guitar', program: 25, capo: 3, measures: [[{ notes: [{ string: 1, fret: 2 }] }]] }],
+    })));
+
+    expect(container.querySelector('.current-tab-summary')?.textContent).toContain('Capo 3');
+    act(() => root.unmount());
+  });
 
   it('keeps the browser file input when the desktop bridge is absent', () => {
     const { container, root } = renderInteractiveApp();
@@ -445,7 +562,7 @@ describe('Desktop and browser file import', () => {
     expect(choices).toHaveLength(3);
     expect(choices[0].textContent).toContain('Track 1: Rhythm Guitar');
     expect(choices[0].textContent).toContain('Tuning: e B G D A E');
-    expect(choices[0].textContent).toContain('12 notes');
+    expect(choices[0].textContent).toContain('16 notes');
     expect(document.activeElement).toBe(choices[0]);
     expect(dialog?.textContent).not.toContain('Bass');
     expect(dialog?.textContent).not.toContain('Drums');
@@ -1267,8 +1384,12 @@ describe('App navigation tabs', () => {
     const createButton = container.querySelector<HTMLButtonElement>('.scales-create-row button');
     act(() => createButton?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
 
-    const playableNoteCount = () =>
-      container.querySelectorAll('.scales-page [data-playable-tab-note="true"]').length;
+    const playableNoteCount = () => new Set(
+      Array.from(
+        container.querySelectorAll<HTMLElement>('.scales-page [data-playable-tab-note="true"]'),
+        (cell) => cell.dataset.tabNoteId,
+      ),
+    ).size;
     expect(playableNoteCount()).toBe(32);
 
     const methodPanel = Array.from(container.querySelectorAll<HTMLElement>('.scales-page .panel')).find((panel) =>
@@ -1363,7 +1484,7 @@ describe('App navigation tabs', () => {
     const savedTab = makeImportedTab('library-tab-1', 'Saved Riff');
     savedTab.warnings = ['This imported warning should stay out of the workspace.'];
     saveLibraryItem(savedTab, 100, 'tabrebel', 'audience', 0);
-    const { container, root, clickTab, clickButtonContaining } = renderInteractiveApp();
+    const { container, root, clickButtonContaining } = renderInteractiveApp();
 
     clickButtonContaining('Saved Riff');
 
@@ -1968,52 +2089,6 @@ describe('App navigation tabs', () => {
     }
   });
 
-  it('uses rendered Guitar Pro bar guides when imported measure metadata is too granular', () => {
-    vi.useFakeTimers();
-    try {
-      const tab = makeImportedTab('library-tab-visual-bars', 'Visual Bar Riff');
-      const baseNote = tab.tracks[0].notes[0];
-      const body = '-'.repeat(56);
-      tab.sourceFormat = 'guitar-pro';
-      tab.tabText = ['e', 'B', 'G', 'D', 'A', 'E']
-        .map((label) => `${label}|${body}|`)
-        .join('\n');
-      tab.flippedTabText = tab.tabText;
-      tab.tracks[0].notes = Array.from({ length: 12 }, (_, index) => ({
-        ...baseNote,
-        id: `visual-bar-note-${index}`,
-        measure: index + 1,
-        beat: 1,
-        startMs: index * 100,
-        durationMs: 100,
-        sourceColumn: 5 + index * 4,
-      }));
-      saveLibraryItem(tab, 120, 'normal', 'player', 0);
-      const { container, root, clickTab, clickButtonContaining } = renderInteractiveApp();
-
-      clickButtonContaining('Visual Bar Riff');
-      clickTab('Tiny Loops');
-      clickButtonContaining('1 Bar');
-
-      const playButton = container.querySelector<HTMLButtonElement>(
-        '.tiny-loops-page .player-toolbar button[title="Play"]',
-      );
-      act(() => playButton?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
-      for (let index = 0; index < 4; index += 1) {
-        act(() => vi.advanceTimersByTime(100));
-      }
-
-      expect(
-        container.querySelector<HTMLElement>('.tiny-loops-page [data-active-tab-note="true"]')
-          ?.dataset.tabNoteId,
-      ).toBe('visual-bar-note-0');
-      expect(container.querySelectorAll('[data-loop-selected-note="true"]')).toHaveLength(4);
-      act(() => root.unmount());
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it('previews imported Tiny Loops on the neck and tab independently from Practice', () => {
     saveLibraryItem(makeImportedTab('library-tab-onion', 'Onion Loop Riff'), 120, 'normal', 'player', 0);
     const { container, root, clickTab, clickButtonContaining } = renderInteractiveApp();
@@ -2056,14 +2131,12 @@ describe('App navigation tabs', () => {
     guitarProTab.sourceFileName = 'wide-riff.gp5';
     guitarProTab.sourceFormat = 'guitar-pro';
     guitarProTab.tabText = [wideLine, 'B|---|', 'G|---|', 'D|---|', 'A|---|', 'E|---|'].join('\n');
-    guitarProTab.originalText = guitarProTab.tabText;
     saveLibraryItem(guitarProTab, 120, 'normal', 'player', 0);
     const { container, root, clickTab, clickButtonContaining } = renderInteractiveApp();
 
     clickButtonContaining('Wide Guitar Pro Riff');
     clickTab('Tiny Loops');
 
-    expect(container.querySelector('.tiny-loops-page .guitar-neck-viewport')).toBeNull();
     expect(container.querySelector('.tiny-loops-page .guitar-neck')).not.toBeNull();
     expect(container.querySelector('.tiny-loops-page .neck-board')).not.toBeNull();
     expect(container.querySelector('.tiny-loops-page .string-line')).not.toBeNull();

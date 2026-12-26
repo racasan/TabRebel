@@ -98,13 +98,9 @@ export function useGuitarAudio(
       lastStepRef.current = stepKey;
       return;
     }
-    if (
-      toneRef.current === 'synthetic-pluck' ||
-      statusRef.current === 'error'
-    ) {
-      if (engineRef.current?.playStep(notes, volumeRef.current, tuningMidiRef.current, pitchShiftRef.current)) {
-        lastStepRef.current = stepKey;
-      }
+    // The modeled pluck also covers the time while the sampled guitar is loading.
+    if (engineRef.current?.playStep(notes, volumeRef.current, tuningMidiRef.current, pitchShiftRef.current)) {
+      lastStepRef.current = stepKey;
     }
   }), [playback.subscribeToStepStart]);
 
@@ -126,8 +122,7 @@ export function useGuitarAudio(
       lastStepRef.current = stepKey;
       return;
     }
-    if ((tone === 'synthetic-pluck' || status === 'error') &&
-      engineRef.current?.playStep(playback.activeNotes, volume, tuningMidi, pitchShiftSemitones)) {
+    if (engineRef.current?.playStep(playback.activeNotes, volume, tuningMidi, pitchShiftSemitones)) {
       lastStepRef.current = stepKey;
     }
   }, [

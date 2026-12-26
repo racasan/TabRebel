@@ -6,10 +6,8 @@ import {
   getNoteDurationSeconds,
   getNoteFrequency,
   getNoteStartOffsetSeconds,
-  getSyntheticPluckEnvelopeGain,
   getNoteVolumeGain,
   getStringOpenMidi,
-  SYNTHETIC_PLUCK_ENVELOPE,
 } from './noteAudio';
 
 afterEach(() => {
@@ -131,6 +129,11 @@ describe('createPluckedStringSamples', () => {
     const earlyEnergy = samples.slice(0, 2_000).reduce((sum, sample) => sum + Math.abs(sample), 0);
     const lateEnergy = samples.slice(-2_000).reduce((sum, sample) => sum + Math.abs(sample), 0);
     expect(lateEnergy).toBeLessThan(earlyEnergy * 0.45);
+  });
+
+  it('stops generating samples once a long note has decayed', () => {
+    const samples = createPluckedStringSamples({ frequency: 110, sampleRate: 44_100, durationSeconds: 8 });
+    expect(samples.length).toBeLessThan(44_100 * 4.1);
   });
 
   it('uses the note frequency to size the delay line', () => {
@@ -336,36 +339,5 @@ describe('createGuitarAudioEngine', () => {
     expect(addModule).toHaveBeenCalledOnce();
     expect(engine.getBackend()).toBe('buffered');
     engine.dispose();
-  });
-});
-
-describe('getSyntheticPluckEnvelopeGain', () => {
-  it('matches the Clean Electric attack, decay, sustain, and release timing', () => {
-    expect(SYNTHETIC_PLUCK_ENVELOPE).toEqual({
-      attackSeconds: 0.002,
-      decaySeconds: 4,
-      releaseSeconds: 0.25,
-      sustainLevel: 0,
-    });
-    expect(getSyntheticPluckEnvelopeGain(0, 5)).toBe(0);
-    expect(getSyntheticPluckEnvelopeGain(0.001, 5)).toBeCloseTo(0.5);
-    expect(getSyntheticPluckEnvelopeGain(0.002, 5)).toBeCloseTo(1);
-    expect(getSyntheticPluckEnvelopeGain(4.002, 5)).toBe(0);
-  });
-
-  it('fades from the current decay level after note-off', () => {
-    const noteDuration = 0.5;
-    const releaseStart = getSyntheticPluckEnvelopeGain(noteDuration, noteDuration);
-    const releaseMiddle = getSyntheticPluckEnvelopeGain(
-      noteDuration + SYNTHETIC_PLUCK_ENVELOPE.releaseSeconds / 2,
-      noteDuration,
-    );
-
-    expect(releaseStart).toBeGreaterThan(0);
-    expect(releaseMiddle).toBeLessThan(releaseStart * 0.004);
-    expect(getSyntheticPluckEnvelopeGain(
-      noteDuration + SYNTHETIC_PLUCK_ENVELOPE.releaseSeconds,
-      noteDuration,
-    )).toBe(0);
   });
 });

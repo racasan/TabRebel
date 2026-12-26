@@ -3,16 +3,14 @@ import type { ChordDiagram, ImportedTab, StringNumber, TabBlock, TabNoteEvent, T
 const ASCII_EXTENSIONS = new Set(['txt', 'tab', 'text']);
 const DEFAULT_TEMPO = 120;
 const STEP_MS = 650;
+const PLAIN_TAB_BODY = /^[-\d|~bhp\/\\sxX().<>\sT]+$/;
+const TAB_LIKE_LINE = /^\s*[A-Ga-g](?:#|b)?\s*\|.*--/;
+const MIN_SKIPPED_SECTION_LINES = 4;
 
 interface ParsedTabLine {
   label: string;
   body: string;
   prefix: string;
-  suffix: string;
-}
-
-export interface AsciiParseResult extends ImportedTab {
-  notes: TabNoteEvent[];
 }
 
 export function isSupportedAsciiFile(fileName: string): boolean {
@@ -20,7 +18,7 @@ export function isSupportedAsciiFile(fileName: string): boolean {
   return ASCII_EXTENSIONS.has(extension);
 }
 
-export function parseAsciiTab(text: string, fileName = 'Untitled tab'): AsciiParseResult {
+export function parseAsciiTab(text: string, fileName = 'Untitled tab'): ImportedTab {
   const normalizedText = normalizeLineEndings(text);
   const lines = normalizedText.split('\n');
   const tempo = detectTempo(normalizedText);
@@ -30,6 +28,17 @@ export function parseAsciiTab(text: string, fileName = 'Untitled tab'): AsciiPar
 
   if (blocks.length === 0) {
     warnings.push('No valid six-string tab block was found.');
+  }
+
+  const skippedSectionCount = countSkippedTabSections(lines, blocks);
+  if (skippedSectionCount > 0) {
+    warnings.push(
+      `Skipped ${skippedSectionCount} tab section${skippedSectionCount === 1 ? '' : 's'} without six readable string lines.`,
+    );
+  }
+
+  if (parsedBlocks.some((entry) => entry.hasOmittedLowString)) {
+    warnings.push('Seven-string tabs are not supported. The lowest string was left out.');
   }
 
   if (tempo.source === 'default') {
@@ -59,12 +68,10 @@ export function parseAsciiTab(text: string, fileName = 'Untitled tab'): AsciiPar
   const tuning = getBlockTuning(parsedBlocks[0]);
 
   return {
-    id: createId('tab', `${fileName}:${normalizedText.length}`),
+    id: createAsciiTabId(fileName, normalizedText),
     title,
     sourceFileName: fileName,
     sourceFormat: 'ascii',
-    originalText: normalizedText,
-    flippedText: flipAsciiTabBlocks(normalizedText),
     tabText,
     flippedTabText: flipAsciiTabBlocks(tabText),
     supplementalText,
@@ -78,7 +85,6 @@ export function parseAsciiTab(text: string, fileName = 'Untitled tab'): AsciiPar
         notes,
       },
     ],
-    notes,
     blocks,
     chordDiagrams,
     warnings,
@@ -109,6 +115,7 @@ export function flipAsciiTabBlocks(text: string): string {
 
 interface ParsedTabBlock {
   block: TabBlock;
+  hasOmittedLowString: boolean;
   parsedLines: ParsedTabLine[];
 }
 
@@ -119,28 +126,51 @@ function findTabBlocks(lines: string[]): TabBlock[] {
 function findParsedTabBlocks(lines: string[]): ParsedTabBlock[] {
   const blocks: ParsedTabBlock[] = [];
 
-  for (let index = 0; index <= lines.length - 6; index += 1) {
-    const candidateLines = lines.slice(index, index + 6);
-    const parsedLines = candidateLines.map(parseTabLine);
+  const parsedByLine = lines.map(parseTabLine);
 
-    if (parsedLines.every(Boolean)) {
-      const validLines = parsedLines as ParsedTabLine[];
-      const stringOrder = getPhysicalStringOrder(validLines);
-      blocks.push({
-        block: {
-          id: `block-${blocks.length + 1}`,
-          startLine: index,
-          endLine: index + 5,
-          lines: candidateLines,
-          stringOrder,
-        },
-        parsedLines: validLines,
-      });
-      index += 5;
-    }
+  for (let index = 0; index <= lines.length - 6; index += 1) {
+    if (!parsedByLine.slice(index, index + 6).every(Boolean)) continue;
+
+    const hasOmittedLowString = Boolean(parsedByLine[index + 6]) && !parsedByLine[index + 7];
+    const isLowStringFirst = hasOmittedLowString && getPhysicalStringOrder(
+      parsedByLine.slice(index, index + 7) as ParsedTabLine[],
+    )[0] === 6;
+    const startLine = isLowStringFirst ? index + 1 : index;
+    const parsedLines = parsedByLine.slice(startLine, startLine + 6) as ParsedTabLine[];
+    blocks.push({
+      block: {
+        id: `block-${blocks.length + 1}`,
+        startLine,
+        endLine: startLine + 5,
+        lines: lines.slice(startLine, startLine + 6),
+        stringOrder: getPhysicalStringOrder(parsedLines),
+      },
+      hasOmittedLowString,
+      parsedLines,
+    });
+    index = startLine + 5;
   }
 
   return blocks;
+}
+
+function countSkippedTabSections(lines: string[], blocks: TabBlock[]): number {
+  const readLines = new Set<number>();
+  blocks.forEach((block) => {
+    for (let index = block.startLine; index <= block.endLine; index += 1) readLines.add(index);
+  });
+
+  let sectionCount = 0;
+  let sectionLength = 0;
+  for (let index = 0; index <= lines.length; index += 1) {
+    if (index < lines.length && !readLines.has(index) && TAB_LIKE_LINE.test(lines[index])) {
+      sectionLength += 1;
+      continue;
+    }
+    if (sectionLength >= MIN_SKIPPED_SECTION_LINES) sectionCount += 1;
+    sectionLength = 0;
+  }
+  return sectionCount;
 }
 
 function parseTabLine(line: string): ParsedTabLine | null {
@@ -148,14 +178,26 @@ function parseTabLine(line: string): ParsedTabLine | null {
   if (!match) return null;
 
   const [, prefix, label, spacing, bodyWithBars] = match;
-  if (!/^[-\d|~bhp\/\\sxX().<>\sT]+$/.test(bodyWithBars)) return null;
+  if (!isTabBody(bodyWithBars)) return null;
 
   return {
     label,
     prefix: `${prefix}${label}${spacing}|`,
-    body: bodyWithBars,
-    suffix: '',
+    body: removeTrailingAnnotation(bodyWithBars),
   };
+}
+
+// Unfamiliar notation must not drop a whole block, so any symbol is allowed as long as
+// the line has string dashes and no word-length run of letters, which would be prose.
+function isTabBody(body: string): boolean {
+  return PLAIN_TAB_BODY.test(body) || (body.includes('-') && !/[A-Za-z]{3,}/.test(body));
+}
+
+// Removes notes such as "x2" that follow the closing barline or the last dash.
+function removeTrailingAnnotation(body: string): string {
+  const lastBar = body.lastIndexOf('|');
+  if (lastBar >= 0 && !body.slice(lastBar + 1).includes('-')) return body.slice(0, lastBar + 1);
+  return body.replace(/(-)\s+\(?(?:x\s*\d+|\d+\s*x)\)?\s*$/i, '$1');
 }
 
 function getPhysicalStringOrder(lines: ParsedTabLine[]): StringNumber[] {
@@ -253,7 +295,7 @@ function extractNotesFromBlock(
 function getBlockMeasureCount(parsedLines: ParsedTabLine[]): number {
   const parsedLine = parsedLines[0];
   if (!parsedLine) return 1;
-  return Math.max(1, parsedLine.body.split('|').filter((segment) => segment.length > 0).length);
+  return Math.max(1, countMeasures(parsedLine.body.split('|')));
 }
 
 function getBlockDurationMs(parsedLines: ParsedTabLine[]): number {
@@ -262,7 +304,13 @@ function getBlockDurationMs(parsedLines: ParsedTabLine[]): number {
 }
 
 function getMeasureForColumn(body: string, column: number): number {
-  return body.slice(0, Math.max(0, column)).replace(/^\|+/, '').split('|').length;
+  const completedSegments = body.slice(0, Math.max(0, column)).split('|').slice(0, -1);
+  return countMeasures(completedSegments) + 1;
+}
+
+// Double barlines leave empty segments, which are not measures.
+function countMeasures(segments: string[]): number {
+  return segments.filter((segment) => segment.trim().length > 0).length;
 }
 
 function getBeatForColumn(body: string, column: number): number {
@@ -306,12 +354,18 @@ function readTabNote(body: string, startIndex: number): { notes: ParsedNoteToken
   while (nextIndex < body.length) {
     const operator = body[nextIndex];
 
-    if (operator === '~') {
+    if (operator === '~' || operator === 'v') {
       notes[notes.length - 1].techniques = appendTechnique(notes[notes.length - 1].techniques, {
         type: 'vibrato',
-        symbol: '~',
+        symbol: operator,
       });
       nextIndex += 1;
+      continue;
+    }
+
+    // A bend release keeps ringing, so its fret is not a newly plucked note.
+    if (/r/i.test(operator) && notes[notes.length - 1].techniques?.some((technique) => technique.type === 'bend')) {
+      nextIndex = readFret(body, nextIndex + 1)?.nextIndex ?? nextIndex + 1;
       continue;
     }
 
@@ -475,15 +529,16 @@ function getStartMsForColumn(column: number): number {
 }
 
 function getQuarterNoteDurationMs(bpm: number): number {
-  return Math.round(60_000 / Math.min(260, Math.max(30, Math.round(bpm))));
+  const durationMs = 60_000 / Math.min(260, Math.max(30, Math.round(bpm)));
+  return Math.round(durationMs * 1000) / 1000;
 }
 
 function detectTempo(text: string): TempoInfo {
   const patterns = [
-    /(?:tempo\s*=\s*)(\d{2,3})/i,
-    /(?:bpm\s+)(\d{2,3})/i,
-    /(?:q\s*=\s*)(\d{2,3})/i,
-    /(\d{2,3})\s*bpm/i,
+    /\btempo[ \t]*[:=]?[ \t]*(\d{2,3})\b/i,
+    /\b(\d{2,3})[ \t]*bpm\b/i,
+    /\bbpm[ \t]*[:=]?[ \t]*(\d{2,3})\b/i,
+    /(?:q|♩)[ \t]*=[ \t]*(\d{2,3})\b/i,
   ];
 
   for (const pattern of patterns) {
@@ -509,12 +564,23 @@ function inferTitle(lines: string[], fileName: string): string {
   return fileName.replace(/\.[^.]+$/, '') || 'Untitled tab';
 }
 
-function createId(prefix: string, seed: string): string {
+export function createAsciiTabId(fileName: string, text: string): string {
+  const seed = `${fileName}:${normalizeLineEndings(text)}`;
+  // Two independent 32-bit hashes, because a collision would overwrite a saved tab.
+  return `tab-${hashText(seed, 31).toString(36)}-${hashText(seed, 16_777_619).toString(36)}`;
+}
+
+/** The id used before ids covered the tab text. Only needed to migrate saved libraries. */
+export function createLegacyAsciiTabId(fileName: string, text: string): string {
+  return `tab-${hashText(`${fileName}:${text.length}`, 31).toString(36)}`;
+}
+
+function hashText(text: string, multiplier: number): number {
   let hash = 0;
-  for (let index = 0; index < seed.length; index += 1) {
-    hash = (hash * 31 + seed.charCodeAt(index)) >>> 0;
+  for (let index = 0; index < text.length; index += 1) {
+    hash = (Math.imul(hash, multiplier) + text.charCodeAt(index)) >>> 0;
   }
-  return `${prefix}-${hash.toString(36)}`;
+  return hash;
 }
 
 function normalizeLineEndings(text: string): string {

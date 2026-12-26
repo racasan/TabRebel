@@ -8,11 +8,15 @@ import {
   setLibrarySavedLoops,
   setLibrarySourceLocation,
 } from './libraryModel';
+import { packImportedTab } from './libraryCodec';
 
 const STORAGE_KEY = 'tabrebel.library.v1';
+const RECOVERY_STORAGE_KEY = 'tabrebel.library.v1.recovery';
 
 let cachedRaw: string | null = null;
 let cachedItems: LibraryItem[] | null = null;
+let loadWarning: string | null = null;
+const serializedTabs = new WeakMap<ImportedTab, string>();
 
 export type LibraryWriteErrorKind = 'quota' | 'serialization' | 'storage' | 'invalid-backup';
 
@@ -44,16 +48,61 @@ export function loadLibrary(): LibraryItem[] {
     return [...cachedItems];
   }
 
+  let parsed: unknown;
   try {
-    const normalized = normalizeLibraryItems(JSON.parse(raw));
-    cachedRaw = raw;
-    cachedItems = normalized;
-    return [...normalized];
+    parsed = JSON.parse(raw);
   } catch {
+    parsed = null;
+  }
+
+  if (!Array.isArray(parsed)) {
     cachedRaw = null;
     cachedItems = null;
+    loadWarning = moveLibraryToRecovery(raw)
+      ? 'The saved library could not be read. A copy was kept in browser storage, and a new library was started.'
+      : 'The saved library could not be read.';
     return [];
   }
+
+  const normalized = normalizeLibraryItems(parsed);
+  const skippedCount = parsed.length - normalized.length;
+  if (skippedCount > 0) {
+    const subject = skippedCount === 1 ? '1 damaged saved tab was' : `${skippedCount} damaged saved tabs were`;
+    const skippedItems = parsed.filter((item) => normalizeLibraryItems([item]).length === 0);
+    const wasCopied = copyLibraryToRecovery(JSON.stringify(skippedItems));
+    loadWarning = `${subject} skipped.${wasCopied ? ' A copy was kept in browser storage.' : ''}`;
+  }
+  cachedRaw = raw;
+  cachedItems = normalized;
+  return [...normalized];
+}
+
+/** Returns the message from the last damaged library load once, then clears it. */
+export function takeLibraryLoadWarning(): string | null {
+  const warning = loadWarning;
+  loadWarning = null;
+  return warning;
+}
+
+function copyLibraryToRecovery(raw: string): boolean {
+  try {
+    localStorage.setItem(RECOVERY_STORAGE_KEY, raw);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Storage may not have room for two copies, so the original is removed first.
+function moveLibraryToRecovery(raw: string): boolean {
+  localStorage.removeItem(STORAGE_KEY);
+  if (copyLibraryToRecovery(raw)) return true;
+  try {
+    localStorage.setItem(STORAGE_KEY, raw);
+  } catch {
+    // Storage is unavailable, so neither copy can be written.
+  }
+  return false;
 }
 
 export function saveLibraryItem(
@@ -117,7 +166,9 @@ export function deleteLibraryItem(id: string): LibraryMutationResult<string> {
 
 export function clearLibrary(): LibraryMutationResult<number> {
   const library = loadLibrary();
-  return writeLibrary([], library, library.length);
+  const result = writeLibrary([], library, library.length);
+  if (result.ok) localStorage.removeItem(RECOVERY_STORAGE_KEY);
+  return result;
 }
 
 export function exportLibraryJson(): string {
@@ -190,7 +241,7 @@ function writeLibrary<T>(
 ): LibraryMutationResult<T> {
   let serialized: string;
   try {
-    serialized = JSON.stringify(items);
+    serialized = `[${items.map(serializeLibraryItem).join(',')}]`;
   } catch (error) {
     return {
       ok: false,
@@ -217,6 +268,17 @@ function writeLibrary<T>(
       },
     };
   }
+}
+
+// Most writes only change an item's metadata, so the large tab payload is serialized once.
+function serializeLibraryItem(item: LibraryItem): string {
+  const { tab, ...metadata } = item;
+  let serializedTab = serializedTabs.get(tab);
+  if (serializedTab === undefined) {
+    serializedTab = JSON.stringify(packImportedTab(tab));
+    serializedTabs.set(tab, serializedTab);
+  }
+  return `${JSON.stringify(metadata).slice(0, -1)},"tab":${serializedTab}}`;
 }
 
 function isQuotaExceededError(error: unknown): boolean {

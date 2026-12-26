@@ -31,6 +31,17 @@ describe('normalizeWindowBounds', () => {
     });
   });
 
+  it('sizes a window for the larger display it was saved on', () => {
+    const secondary = { x: 1920, y: 0, width: 3840, height: 2160 };
+    expect(normalizeWindowBounds({ x: 2000, y: 50, width: 3000, height: 1900 }, [display, secondary])).toEqual({
+      x: 2000,
+      y: 50,
+      width: 3000,
+      height: 1900,
+      isMaximized: false,
+    });
+  });
+
   it('accepts a window that is visible on a secondary display', () => {
     const secondary = { x: 1920, y: 0, width: 1280, height: 1024 };
     expect(normalizeWindowBounds({ x: 2050, y: 100, width: 1100, height: 800 }, [display, secondary])).toEqual({

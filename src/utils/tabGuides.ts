@@ -35,6 +35,7 @@ export function getTabGuideCells(text: string): Set<string> {
 
     const lastBar = line.lastIndexOf('|');
     const bodyEnd = lastBar > firstBar ? lastBar : line.length;
+    if (line.slice(firstBar + 1, bodyEnd).includes('|')) return;
     for (
       let column = firstBar + FALLBACK_GUIDE_INTERVAL + FALLBACK_GUIDE_OFFSET;
       column < bodyEnd;
@@ -47,65 +48,37 @@ export function getTabGuideCells(text: string): Set<string> {
   return cells;
 }
 
-export function getTabVisualBarBoundaryColumns(text: string): number[] {
-  const firstTabLine = text.split('\n').find((line) => TAB_LINE_PATTERN.test(line)) ?? '';
-  const firstBar = firstTabLine.indexOf('|');
-  const lastBar = firstTabLine.lastIndexOf('|');
-  if (firstBar < 0 || lastBar <= firstBar) return [];
+/** Bar numbers for each tab block, as block start row -> barline column -> bar number. */
+export function getTabBarNumbersByRow(text: string): Map<number, Map<number, number>> {
+  const lines = text.split('\n');
+  const numbersByRow = new Map<number, Map<number, number>>();
+  let barNumber = 0;
 
-  const sharedInteriorBarlines = getTabGuideColumns(text)
-    .filter((column) => column > firstBar && column < lastBar);
-  if (sharedInteriorBarlines.length > 0) {
-    return [firstBar, ...sharedInteriorBarlines, lastBar];
-  }
+  getTabBlockNumberRows(text).forEach((_blockNumber, row) => {
+    const sharedColumns = new Set(getTabGuideColumns(lines.slice(row, row + TAB_BLOCK_LINE_COUNT).join('\n')));
+    const line = lines[row];
+    const firstBar = line.indexOf('|');
+    const numbers = new Map<number, number>();
+    let barStart = firstBar;
 
-  const boundaries = [firstBar];
-  for (
-    let column = firstBar + FALLBACK_GUIDE_INTERVAL + FALLBACK_GUIDE_OFFSET;
-    column < lastBar;
-    column += FALLBACK_GUIDE_INTERVAL
-  ) {
-    boundaries.push(column);
-  }
-  boundaries.push(lastBar);
-  return boundaries;
-}
+    while (barStart >= 0) {
+      const nextBar = line.indexOf('|', barStart + 1);
+      const segment = line.slice(barStart + 1, nextBar < 0 ? undefined : nextBar);
+      // Double barlines and text after the closing barline do not start a bar.
+      const isBar = nextBar < 0 ? segment.includes('-') : segment.trim().length > 0;
+      if (isBar) {
+        barNumber += 1;
+        if (barStart > firstBar && sharedColumns.has(barStart) && line.slice(firstBar + 1, barStart).replaceAll('|', '').trim()) {
+          numbers.set(barStart, barNumber);
+        }
+      }
+      barStart = nextBar;
+    }
 
-export function getTabBarNumberColumns(text: string): Array<{ column: number; number: number }> {
-  const firstTabLine = text.split('\n').find((line) => line.includes('|')) ?? '';
-  const firstBar = firstTabLine.indexOf('|');
-  const lastBar = firstTabLine.lastIndexOf('|');
-
-  if (firstBar < 0 || lastBar <= firstBar) {
-    return [];
-  }
-
-  return getTabGuideColumns(text)
-    .filter((column) => column > firstBar && column < lastBar)
-    .sort((a, b) => a - b)
-    .map((column, index) => ({ column, number: index + 2 }));
-}
-
-export function getTabBarNumberCells({
-  visibleLength,
-  columnOffset,
-  barNumberColumns,
-  barNumberOffset = 0,
-}: {
-  visibleLength: number;
-  columnOffset: number;
-  barNumberColumns: Array<{ column: number; number: number }>;
-  barNumberOffset?: number;
-}): Map<number, number> {
-  const cells = new Map<number, number>();
-
-  barNumberColumns.forEach(({ column, number }) => {
-    const visibleColumn = column - columnOffset;
-    if (visibleColumn < 0 || visibleColumn >= visibleLength) return;
-    cells.set(visibleColumn, number + barNumberOffset);
+    numbersByRow.set(row, numbers);
   });
 
-  return cells;
+  return numbersByRow;
 }
 
 export function getTabBlockNumberRows(text: string): Map<number, number> {

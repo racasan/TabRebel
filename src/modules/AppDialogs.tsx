@@ -52,7 +52,6 @@ export function SupplementalTextDialog({ title, text, onClose }: SupplementalTex
 }
 
 interface PasteTabDialogProps {
-  initialText?: string;
   errorMessage?: string | null;
   onCancel: () => void;
   onSubmit: (rawText: string, customTitle: string) => void;
@@ -68,13 +67,12 @@ const PASTE_TAB_PLACEHOLDER = [
 ].join('\n');
 
 export function PasteTabDialog({
-  initialText = '',
   errorMessage = null,
   onCancel,
   onSubmit,
 }: PasteTabDialogProps) {
   const [title, setTitle] = useState('');
-  const [rawText, setRawText] = useState(initialText);
+  const [rawText, setRawText] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const onCancelRef = useRef(onCancel);
   onCancelRef.current = onCancel;

@@ -13,8 +13,6 @@ function makeTab(): ImportedTab {
     title: 'Visualization Riff',
     sourceFileName: 'visualization.tab',
     sourceFormat: 'ascii',
-    originalText: text,
-    flippedText: text,
     tabText: text,
     flippedTabText: text,
     supplementalText: '',

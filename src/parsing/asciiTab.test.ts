@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { flipAsciiTabBlocks, parseAsciiTab, isSupportedAsciiFile } from './asciiTab';
+import {
+  createLegacyAsciiTabId,
+  flipAsciiTabBlocks,
+  isSupportedAsciiFile,
+  parseAsciiTab,
+} from './asciiTab';
+
+/** Builds a six-line block with notes on the high e string and matching barlines below. */
+function block(body: string): string {
+  const empty = body.replace(/[^|]/g, '-');
+  return [`e|${body}`, `B|${empty}`, `G|${empty}`, `D|${empty}`, `A|${empty}`, `E|${empty}`].join('\n');
+}
 
 const standardBlock = [
   'e|--0--3--5--|',
@@ -26,7 +37,7 @@ describe('parseAsciiTab', () => {
     expect(parsed.blocks).toHaveLength(1);
     expect(parsed.tempo.bpm).toBe(120);
     expect(parsed.tempo.source).toBe('default');
-    expect(parsed.notes.map((note) => [note.string, note.fret])).toEqual([
+    expect(parsed.tracks[0].notes.map((note) => [note.string, note.fret])).toEqual([
       [1, 0],
       [2, 1],
       [1, 3],
@@ -51,7 +62,7 @@ describe('parseAsciiTab', () => {
 
     expect(parsed.tracks[0].tuning).toEqual(['E', 'B', 'G', 'D', 'A', 'D']);
     expect(parsed.blocks[0].stringOrder).toEqual([1, 2, 3, 4, 5, 6]);
-    expect(parsed.notes.map((note) => [note.string, note.fret])).toEqual([
+    expect(parsed.tracks[0].notes.map((note) => [note.string, note.fret])).toEqual([
       [1, 1],
       [6, 0],
     ]);
@@ -71,7 +82,7 @@ describe('parseAsciiTab', () => {
 
     expect(parsed.tracks[0].tuning).toEqual(['E', 'B', 'G', 'D', 'A', 'D']);
     expect(parsed.blocks[0].stringOrder).toEqual([6, 5, 4, 3, 2, 1]);
-    expect(parsed.notes.map((note) => [note.string, note.fret])).toEqual([
+    expect(parsed.tracks[0].notes.map((note) => [note.string, note.fret])).toEqual([
       [1, 1],
       [6, 0],
     ]);
@@ -91,7 +102,7 @@ describe('parseAsciiTab', () => {
 
     expect(parsed.blocks).toHaveLength(1);
     expect(parsed.tracks[0].tuning).toEqual(['D', 'B', 'G', 'D', 'G', 'D']);
-    expect(parsed.notes.map((note) => [note.string, note.fret])).toEqual([
+    expect(parsed.tracks[0].notes.map((note) => [note.string, note.fret])).toEqual([
       [1, 0],
       [4, 2],
       [6, 3],
@@ -111,7 +122,7 @@ describe('parseAsciiTab', () => {
     const parsed = parseAsciiTab(halfStepDown, 'half-step-down.txt');
 
     expect(parsed.tracks[0].tuning).toEqual(['Eb', 'Bb', 'Gb', 'Db', 'Ab', 'Eb']);
-    expect(parsed.notes.map((note) => note.string)).toEqual([1, 6]);
+    expect(parsed.tracks[0].notes.map((note) => note.string)).toEqual([1, 6]);
   });
 
   it('handles two-digit frets and open strings without splitting fret numbers', () => {
@@ -128,7 +139,7 @@ describe('parseAsciiTab', () => {
     const parsed = parseAsciiTab(text, 'two-digit.txt');
 
     expect(parsed.tempo).toEqual({ bpm: 92, source: 'detected' });
-    expect(parsed.notes.map((note) => note.fret)).toEqual([0, 10, 12, 15]);
+    expect(parsed.tracks[0].notes.map((note) => note.fret)).toEqual([0, 10, 12, 15]);
   });
 
   it('detects common guitar tab techniques', () => {
@@ -142,7 +153,7 @@ describe('parseAsciiTab', () => {
     ].join('\n');
 
     const parsed = parseAsciiTab(text, 'techniques.tab');
-    const noteSummaries = parsed.notes.map((note) => ({
+    const noteSummaries = parsed.tracks[0].notes.map((note) => ({
       fret: note.fret,
       techniques: note.techniques,
     }));
@@ -182,7 +193,7 @@ describe('parseAsciiTab', () => {
   it('uses a quarter-note duration when no explicit note length exists', () => {
     const parsed = parseAsciiTab('BPM 60\n' + standardBlock, 'quarter-fallback.txt');
 
-    expect(parsed.notes[0].durationMs).toBe(1000);
+    expect(parsed.tracks[0].notes[0].durationMs).toBe(1000);
   });
 
   it('preserves non-tab text and finds multiple tab blocks', () => {
@@ -190,16 +201,14 @@ describe('parseAsciiTab', () => {
 
     const parsed = parseAsciiTab(text, 'song.txt');
 
-    expect(parsed.originalText).toContain('Intro lyric');
-    expect(parsed.originalText).toContain('Chorus');
     expect(parsed.supplementalText).toBe('Intro lyric\n\nChorus');
     expect(parsed.tabText).toBe([standardBlock, '', standardBlock].join('\n'));
     expect(parsed.flippedTabText).not.toContain('Intro lyric');
     expect(parsed.flippedTabText).not.toContain('Chorus');
-    expect(parsed.notes[0]).toMatchObject({ sourceLine: 0, sourceColumn: 4, fret: 0 });
+    expect(parsed.tracks[0].notes[0]).toMatchObject({ sourceLine: 0, sourceColumn: 4, fret: 0 });
     expect(parsed.blocks).toHaveLength(2);
-    const firstMeasureTimes = parsed.notes.filter((note) => note.measure === 1).map((note) => note.startMs);
-    const secondMeasureTimes = parsed.notes.filter((note) => note.measure === 2).map((note) => note.startMs);
+    const firstMeasureTimes = parsed.tracks[0].notes.filter((note) => note.measure === 1).map((note) => note.startMs);
+    const secondMeasureTimes = parsed.tracks[0].notes.filter((note) => note.measure === 2).map((note) => note.startMs);
     expect(secondMeasureTimes).not.toHaveLength(0);
     expect(Math.min(...secondMeasureTimes)).toBeGreaterThan(Math.max(...firstMeasureTimes));
   });
@@ -216,8 +225,8 @@ describe('parseAsciiTab', () => {
 
     const parsed = parseAsciiTab(twoBars, 'two-bars.tab');
 
-    expect(parsed.notes.map((note) => note.measure)).toEqual([1, 2, 2]);
-    expect(parsed.notes.every((note) => (note.beat ?? 0) >= 1 && (note.beat ?? 0) <= 4)).toBe(true);
+    expect(parsed.tracks[0].notes.map((note) => note.measure)).toEqual([1, 2, 2]);
+    expect(parsed.tracks[0].notes.every((note) => (note.beat ?? 0) >= 1 && (note.beat ?? 0) <= 4)).toBe(true);
   });
 
   it('extracts chord-shape lines from imported text', () => {
@@ -241,7 +250,7 @@ describe('parseAsciiTab', () => {
     const parsed = parseAsciiTab('e|--0--|\nB|--1--|\nG|--0--|', 'partial.txt');
 
     expect(parsed.blocks).toHaveLength(0);
-    expect(parsed.notes).toHaveLength(0);
+    expect(parsed.tracks[0].notes).toHaveLength(0);
     expect(parsed.warnings).toContain('No valid six-string tab block was found.');
   });
 
@@ -257,7 +266,7 @@ describe('parseAsciiTab', () => {
 
     const parsed = parseAsciiTab(prose, 'prose.txt');
     expect(parsed.blocks).toHaveLength(0);
-    expect(parsed.notes).toHaveLength(0);
+    expect(parsed.tracks[0].notes).toHaveLength(0);
   });
 
   it('numbers measures starting at 1 when a tab begins with a double barline', () => {
@@ -271,7 +280,71 @@ describe('parseAsciiTab', () => {
     ].join('\n');
 
     const parsed = parseAsciiTab(doubleBar, 'double-bar.tab');
-    expect(parsed.notes.map((note) => note.measure)).toEqual([1, 2]);
+    expect(parsed.tracks[0].notes.map((note) => note.measure)).toEqual([1, 2]);
+  });
+});
+
+describe('parseAsciiTab regressions', () => {
+  it('gives different tabs of the same length different ids', () => {
+    const first = parseAsciiTab(block('-0--|'), 'Pasted tab.txt');
+    const second = parseAsciiTab(block('-7--|'), 'Pasted tab.txt');
+
+    expect(createLegacyAsciiTabId('Pasted tab.txt', block('-0--|')))
+      .toBe(createLegacyAsciiTabId('Pasted tab.txt', block('-7--|')));
+    expect(first.id).not.toBe(second.id);
+    expect(parseAsciiTab(block('-0--|').replaceAll('\n', '\r\n'), 'Pasted tab.txt').id).toBe(first.id);
+  });
+
+  it.each(['-7b9r7-|', '-5=---|', '*-5---|', '-5^7--|', '-5v---|', '-5H7--|', '-5--PM|'])(
+    'keeps a block that contains unusual notation: %s',
+    (body) => {
+      const parsed = parseAsciiTab([block('-5---|'), '', block(body), '', block('-5---|')].join('\n'), 'song.txt');
+      expect(parsed.blocks).toHaveLength(3);
+    },
+  );
+
+  it('does not pluck the fret of a bend release', () => {
+    const { notes } = parseAsciiTab(block('-7b9r7--5-|'), 'song.txt').tracks[0];
+    expect(notes.map((note) => note.fret)).toEqual([7, 5]);
+  });
+
+  it('warns about tab sections it cannot read', () => {
+    const partial = 'e|--0--|\nB|--1--|\nG|--0--|\nD|--0--|';
+    const parsed = parseAsciiTab([block('-5---|'), '', partial].join('\n'), 'song.txt');
+    expect(parsed.warnings).toContain('Skipped 1 tab section without six readable string lines.');
+  });
+
+  it('ignores repeat text after the closing barline', () => {
+    const parsed = parseAsciiTab([block('-5---| x2'), '', block('-7---|')].join('\n'), 'song.txt');
+    expect(parsed.tracks[0].notes.map((note) => [note.fret, note.measure])).toEqual([[5, 1], [7, 2]]);
+  });
+
+  it('does not count double barlines as measures', () => {
+    const body = '-1-||-2-|-3-|';
+    const parsed = parseAsciiTab([block(body), '', block(body)].join('\n'), 'song.txt');
+    expect(parsed.tracks[0].notes.map((note) => note.measure)).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  it('drops the lowest string of a seven-string tab in either direction, with a warning', () => {
+    const highFirst = [block('-5---|'), 'B|-3---|'].join('\n');
+    const lowFirst = highFirst.split('\n').reverse().join('\n');
+
+    [highFirst, lowFirst].forEach((text) => {
+      const parsed = parseAsciiTab(text, 'seven.txt');
+      expect(parsed.tracks[0].notes.map((note) => [note.string, note.fret])).toEqual([[1, 5]]);
+      expect(parsed.warnings).toContain('Seven-string tabs are not supported. The lowest string was left out.');
+    });
+  });
+
+  it.each([
+    ['Tempo: 90', 90],
+    ['BPM: 140', 140],
+    ['BPM=140', 140],
+    ['Tempo 100', 100],
+    ['♩ = 72', 72],
+    ['Tempo: 100 BPM', 100],
+  ])('detects the tempo in "%s"', (line, bpm) => {
+    expect(parseAsciiTab(`${line}\n${standardBlock}`, 'song.txt').tempo).toEqual({ bpm, source: 'detected' });
   });
 });
 

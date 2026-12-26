@@ -9,7 +9,7 @@ This document tracks planned features and experimental ideas for future versions
 Goal: Make **TabRebel** instantly usable in any browser and installable offline as a full-screen Progressive Web App (PWA) on Android tablets, iPads, and desktops — using the same single codebase without maintaining a separate Capacitor app.
 
 ### Phase 1 — Installable Offline PWA on GitHub Pages
-- [ ] Configure Vite base path (`./` or `/TabRebel/` for GitHub Pages) in `vite.config.ts` without affecting Electron's `vite.renderer.config.ts`.
+- [ ] Configure Vite base path (`./` or `/TabRebel/` for GitHub Pages) in `vite.config.ts` for the web build only. Electron's `vite.renderer.config.ts` re-exports that file, so the desktop build must keep its own base path.
 - [ ] Generate PNG app icons (`192×192`, `512×512`, maskable, Apple touch icon) from `assets/icon.svg` into `public/icons/`.
 - [ ] Add `public/manifest.webmanifest` (`display: "standalone"`) and PWA meta tags in `index.html`.
 - [ ] Add an offline Service Worker caching the app shell and lazily caching the 10 MB FreePats SoundFont on first use.

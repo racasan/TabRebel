@@ -7,29 +7,15 @@ import type {
   SavedLoop,
   ViewMode,
 } from '../types/tab';
+import { unpackImportedTab } from './libraryCodec';
 
 const MAX_PRACTICE_HISTORY_ENTRIES = 30;
 
 export function normalizeLibraryItems(value: unknown): LibraryItem[] {
   if (!Array.isArray(value)) return [];
   return value
-    .filter(isLibraryItem)
-    .map((item) => {
-      const normalizedSavedLoops = normalizeSavedLoops(item.savedLoops);
-      const normalizedStats = normalizePracticeStats(item.practiceStats);
-      const normalizedViewMode: ViewMode =
-        item.lastViewMode === 'tabrebel'
-          ? 'tabrebel'
-          : 'normal';
-
-      return {
-        ...item,
-        isFavorite: item.isFavorite === true,
-        lastViewMode: normalizedViewMode,
-        ...(normalizedSavedLoops.length > 0 ? { savedLoops: normalizedSavedLoops } : {}),
-        ...(normalizedStats ? { practiceStats: normalizedStats } : {}),
-      };
-    });
+    .map(readLibraryItem)
+    .filter((item): item is LibraryItem => item !== null);
 }
 
 export function createSavedLibraryItem(
@@ -135,18 +121,49 @@ export function mergeImportedLibraryItems(
 ): { items: LibraryItem[]; importedCount: number } {
   const mergedById = new Map<string, LibraryItem>();
   existingItems.forEach((item) => mergedById.set(item.id, item));
-  incomingItems.forEach((item) => mergedById.set(item.id, item));
-
-  const merged = Array.from(mergedById.values()).sort((left, right) => {
-    const leftTime = Date.parse(left.dateLastOpened) || 0;
-    const rightTime = Date.parse(right.dateLastOpened) || 0;
-    return rightTime - leftTime;
+  incomingItems.forEach((item) => {
+    const existing = mergedById.get(item.id);
+    mergedById.set(item.id, existing ? mergeLibraryItem(existing, item) : item);
   });
+
+  const merged = Array.from(mergedById.values())
+    .sort((left, right) => getOpenedTime(right) - getOpenedTime(left));
 
   return {
     items: merged,
     importedCount: incomingItems.length,
   };
+}
+
+// Restoring a backup must not discard newer local work, so the most recently opened copy
+// wins and the loops, favorite, and practice history of both copies are kept.
+function mergeLibraryItem(existing: LibraryItem, incoming: LibraryItem): LibraryItem {
+  const [newer, older] = getOpenedTime(incoming) > getOpenedTime(existing)
+    ? [incoming, existing]
+    : [existing, incoming];
+  const newerLoops = newer.savedLoops ?? [];
+  const newerLoopIds = new Set(newerLoops.map((loop) => loop.id));
+  const savedLoops = [
+    ...newerLoops,
+    ...(older.savedLoops ?? []).filter((loop) => !newerLoopIds.has(loop.id)),
+  ];
+  const practiceStats = (older.practiceStats?.totalPracticeMs ?? 0) > (newer.practiceStats?.totalPracticeMs ?? 0)
+    ? older.practiceStats
+    : newer.practiceStats;
+
+  return {
+    ...newer,
+    isFavorite: newer.isFavorite || older.isFavorite,
+    ...(newer.sourceLocation || older.sourceLocation
+      ? { sourceLocation: newer.sourceLocation ?? older.sourceLocation }
+      : {}),
+    ...(savedLoops.length > 0 ? { savedLoops } : {}),
+    ...(practiceStats ? { practiceStats } : {}),
+  };
+}
+
+function getOpenedTime(item: LibraryItem): number {
+  return Date.parse(item.dateLastOpened) || 0;
 }
 
 export function formatPracticeDuration(durationMs: number): string {
@@ -222,11 +239,41 @@ function normalizePracticeStats(value: unknown): PracticeStats | undefined {
   };
 }
 
-function isLibraryItem(value: unknown): value is LibraryItem {
-  if (!value || typeof value !== 'object') return false;
+function readLibraryItem(value: unknown): LibraryItem | null {
+  if (!value || typeof value !== 'object') return null;
   const item = value as Partial<LibraryItem>;
-  return typeof item.id === 'string'
-    && typeof item.title === 'string'
-    && typeof item.tab === 'object'
-    && item.tab !== null;
+  if (typeof item.id !== 'string' || typeof item.title !== 'string') return null;
+  const tab = unpackImportedTab(item.tab);
+  if (!tab) return null;
+
+  const { savedLoops, practiceStats, sourceLocation, ...rest } = item;
+  const normalizedSavedLoops = normalizeSavedLoops(savedLoops);
+  const normalizedStats = normalizePracticeStats(practiceStats);
+
+  return {
+    ...rest,
+    id: item.id === item.tab?.id ? tab.id : item.id,
+    title: item.title,
+    artist: typeof item.artist === 'string' ? item.artist : undefined,
+    isFavorite: item.isFavorite === true,
+    sourceFileName: typeof item.sourceFileName === 'string' ? item.sourceFileName : tab.sourceFileName,
+    ...(typeof sourceLocation === 'string' ? { sourceLocation } : {}),
+    sourceFormat: tab.sourceFormat,
+    originalTempo: readPositiveNumber(item.originalTempo, tab.tempo.bpm),
+    lastUsedTempo: readPositiveNumber(item.lastUsedTempo, tab.tempo.bpm),
+    lastPlaybackPosition: Number.isInteger(item.lastPlaybackPosition)
+      ? Math.max(0, item.lastPlaybackPosition ?? 0)
+      : 0,
+    lastViewMode: item.lastViewMode === 'tabrebel' ? 'tabrebel' : 'normal',
+    lastNeckOrientation: item.lastNeckOrientation === 'audience' ? 'audience' : 'player',
+    dateImported: typeof item.dateImported === 'string' ? item.dateImported : tab.importedAt,
+    dateLastOpened: typeof item.dateLastOpened === 'string' ? item.dateLastOpened : tab.importedAt,
+    ...(normalizedSavedLoops.length > 0 ? { savedLoops: normalizedSavedLoops } : {}),
+    ...(normalizedStats ? { practiceStats: normalizedStats } : {}),
+    tab,
+  };
+}
+
+function readPositiveNumber(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
 }

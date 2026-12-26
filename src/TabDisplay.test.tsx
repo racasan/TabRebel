@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TabDisplay } from './App';
 import {
   getActiveScrollTargetMetrics,
@@ -22,6 +22,10 @@ function activeNoteWithTechnique(): TabNoteEvent {
     techniques: [{ type: 'mute', symbol: 'x' }],
   };
 }
+
+beforeEach(() => {
+  HTMLElement.prototype.scrollTo = () => undefined;
+});
 
 describe('TabDisplay', () => {
   it('renders current technique hints with the tab display header actions', () => {
@@ -162,26 +166,43 @@ describe('TabDisplay', () => {
     const startNote = { ...activeNoteWithTechnique(), id: 'start', fret: 5, sourceColumn: 4, techniques: undefined };
     const endNote = { ...startNote, id: 'end', fret: 7, sourceColumn: 7 };
 
-    const markup = renderToStaticMarkup(
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const text = ['e|--5--7--|', 'B|--------|', 'G|--------|', 'D|--------|', 'A|--------|', 'E|--------|'].join('\n');
+    const renderDisplay = (loopNotes: TabNoteEvent[], viewMode: 'normal' | 'tabrebel' = 'normal') => act(() => root.render(
       <TabDisplay
-        text="e|--5--7--|\nB|--------|\nG|--------|\nD|--------|\nA|--------|\nE|--------|"
+        text={viewMode === 'normal' ? text : text.split('\n').reverse().join('\n')}
         chordDiagrams={[]}
         activeNotes={[]}
         loopSelection={{
-          selectedNotes: [startNote, endNote],
-          startNotes: [startNote],
-          endNotes: [endNote],
+          selectedNotes: loopNotes,
+          startNotes: loopNotes.slice(0, 1),
+          endNotes: loopNotes.slice(-1),
         }}
-        viewMode="normal"
+        viewMode={viewMode}
         supplementalText=""
         onOpenSupplemental={() => undefined}
       />,
-    );
+    ));
+    const cell = (key: string) => container.querySelector<HTMLElement>(`[data-tab-cell-key="${key}"]`);
+    const markedKeys = () => [...container.querySelectorAll<HTMLElement>('.loop-selected-note')]
+      .map((element) => element.dataset.tabCellKey);
 
-    expect(markup).toContain('loop-selected-note loop-start-note');
-    expect(markup).toContain('loop-selected-note loop-end-note');
-    expect(markup).toContain('data-loop-start-note="true"');
-    expect(markup).toContain('data-loop-end-note="true"');
+    renderDisplay([startNote, endNote]);
+    const startCell = cell('0:4');
+    expect(startCell?.className).toContain('loop-selected-note loop-start-note');
+    expect(cell('0:7')?.className).toContain('loop-selected-note loop-end-note');
+    expect(startCell?.dataset.loopStartNote).toBe('true');
+    expect(cell('0:7')?.dataset.loopEndNote).toBe('true');
+
+    renderDisplay([endNote]);
+    expect(cell('0:4')).toBe(startCell);
+    expect(startCell?.className).toBe('tab-character');
+    expect(markedKeys()).toEqual(['0:7']);
+
+    renderDisplay([endNote], 'tabrebel');
+    expect(markedKeys()).toEqual(['5:7']);
+    act(() => root.unmount());
   });
 
   it('includes muted note cells as marquee boundaries without making them playable clicks', () => {
@@ -659,7 +680,7 @@ describe('TabDisplay', () => {
       );
     });
 
-    const tabDisplay = configureMarqueeGeometry(container, {
+    configureMarqueeGeometry(container, {
       [note.id]: testRect(50, 60, 10, 20),
     });
     const noteCell = container.querySelector<HTMLElement>('[data-tab-note-id]');
