@@ -4,6 +4,25 @@ This document tracks planned features and experimental ideas for future versions
 
 ---
 
+## Next Up: Tablet-First Web App (PWA) & GitHub Pages
+
+Goal: Make **TabRebel** instantly usable in any browser and installable offline as a full-screen Progressive Web App (PWA) on Android tablets, iPads, and desktops — using the same single codebase without maintaining a separate Capacitor app.
+
+### Phase 1 — Installable Offline PWA on GitHub Pages
+- [ ] Configure Vite base path (`./` or `/TabRebel/` for GitHub Pages) in `vite.config.ts` without affecting Electron's `vite.renderer.config.ts`.
+- [ ] Generate PNG app icons (`192×192`, `512×512`, maskable, Apple touch icon) from `assets/icon.svg` into `public/icons/`.
+- [ ] Add `public/manifest.webmanifest` (`display: "standalone"`) and PWA meta tags in `index.html`.
+- [ ] Add an offline Service Worker caching the app shell and lazily caching the 10 MB FreePats SoundFont on first use.
+- [ ] Add `.github/workflows/deploy-pages.yml` to automatically build and publish `dist/` to GitHub Pages (`https://racasan.github.io/TabRebel/`), and link it from `README.md`.
+
+### Phase 2 — Tablet & Music-Stand UX Polish
+- [ ] **Screen Wake Lock (`navigator.wakeLock`):** Keep the tablet display awake automatically while playback is running.
+- [ ] **Collapsible Sidebar & "Music Stand" Fullscreen Mode:** Tuck the sidebar into a slide-over drawer on tablet widths (`≤ 1100px`) and add a one-tap fullscreen toggle so the Guitar Neck and flipped Tab Display get 100% width.
+- [ ] **Touch-Friendly Controls & Tap-to-Loop:** Enable the `B / G / T` view switcher on web/tablet, enlarge touch targets (`44–48px`) for coarse pointers, and add tap buttons for **Set Loop Start (`[`)** and **Set Loop End (`]`)** in Tiny Loops.
+- [ ] **Phone Safety Net (`< 700px`):** Default narrow screens to single-pane Tab view with a gentle landscape tip for the fretboard.
+
+---
+
 ## Planned Hardware & Practice Integrations
 
 ### 1. USB / MIDI Foot Pedal Support (Web MIDI API)
