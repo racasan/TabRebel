@@ -218,6 +218,7 @@ export function ScalesPage({
             onNeckOrientationChange={onNeckOrientationChange}
             onScaleRootChange={handleScaleRootChange}
             onScaleTypeChange={handleScaleTypeChange}
+            showTechniqueHints={false}
           />
           <div className="scales-create-row">
             <button className="primary-action" type="button" onClick={createScaleExercise}>
@@ -296,6 +297,7 @@ export function ScalesPage({
                 onScaleRootChange={handleScaleRootChange}
                 onScaleTypeChange={handleScaleTypeChange}
                 showScaleSelector={false}
+                showTechniqueHints={false}
               />
             ) : null}
             {visualization !== 'neck' ? (

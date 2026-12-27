@@ -49,6 +49,36 @@ describe('GuitarNeckModule render isolation', () => {
     container.remove();
   });
 
+  it('names the techniques of the notes that are playing', () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const getHints = (activeNotes: TabNoteEvent[], showTechniqueHints?: boolean) => {
+      act(() => root.render(
+        <GuitarNeckModule
+          activeNotes={activeNotes}
+          orientation="player"
+          scaleRoot="C"
+          scaleType="off"
+          showTechniqueHints={showTechniqueHints}
+          onScaleRootChange={vi.fn()}
+          onScaleTypeChange={vi.fn()}
+        />,
+      ));
+      return [...container.querySelectorAll('.technique-hints span')].map((hint) => hint.textContent);
+    };
+    const muted: TabNoteEvent = {
+      ...note('muted', 5),
+      techniques: [{ type: 'palm-mute', symbol: 'P.M.' }, { type: 'wide-vibrato', symbol: '~~' }],
+    };
+
+    expect(getHints([])).toEqual(['No technique']);
+    expect(getHints([note('plain', 5)])).toEqual(['No technique']);
+    expect(getHints([muted])).toEqual(['Palm mute', 'Wide vibrato']);
+    expect(getHints([muted], false)).toEqual([]);
+
+    act(() => root.unmount());
+  });
+
   it('draws notes and scale markers at their real frets behind a capo', () => {
     const container = document.createElement('div');
     document.body.append(container);

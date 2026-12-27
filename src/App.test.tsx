@@ -1257,6 +1257,7 @@ describe('App navigation tabs', () => {
     expect(guitarNeck?.nextElementSibling).toBe(tabSection);
     expect(tabSection?.textContent).toContain('Tab Display');
     expect(tabSection?.querySelector('.technique-hints')).toBeNull();
+    expect(guitarNeck?.querySelector('.technique-hints')).toBeNull();
     expect(tabSection?.querySelector('.notes-button')).toBeNull();
     expect(tabSection?.textContent).not.toContain('File notes');
     expect(

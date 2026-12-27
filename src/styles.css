@@ -1675,6 +1675,11 @@ label.setting-row {
   min-width: 22ch;
 }
 
+/* Several techniques fit side by side next to the title. */
+.neck-section .technique-hints {
+  flex: 1 1 22ch;
+}
+
 .technique-hints span {
   display: inline-flex;
   align-items: center;

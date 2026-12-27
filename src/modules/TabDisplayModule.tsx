@@ -19,7 +19,6 @@ import {
   getOnionSkinTabCells,
   type OnionSkinNoteDepth,
 } from '../utils/tabHighlight';
-import { getTechniqueHints } from '../utils/tabTechniques';
 import {
   getTimelineRangeFromScroll,
   getTimelineScrollLeft,
@@ -28,6 +27,7 @@ import {
 } from '../utils/timelineViewport';
 import { ChordDiagramStrip } from './ChordDiagramModule';
 import { buildTabRenderModel, type TabRenderModel } from './tabRenderModel';
+import { TechniqueHints } from './TechniqueHints';
 import { TimelineViewportNavigator } from './TimelineViewportNavigator';
 import { SegmentedControl } from './ViewPlayControlModule';
 
@@ -984,16 +984,6 @@ const StaticTabDocument = memo(function StaticTabDocument({
     );
   });
 });
-
-function TechniqueHints({ activeNotes }: { activeNotes: TabNoteEvent[] }) {
-  const hints = getTechniqueHints(activeNotes);
-  const visibleHints = hints.length > 0 ? hints : ['No technique'];
-  return (
-    <section className="technique-hints" aria-label="Current playing techniques">
-      {visibleHints.map((hint) => <span className={hints.length === 0 ? 'placeholder' : ''} key={hint}>{hint}</span>)}
-    </section>
-  );
-}
 
 export function getActiveScrollTargetMetrics(
   activeNotes: TabNoteEvent[],

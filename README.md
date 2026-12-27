@@ -11,7 +11,7 @@
 Grab the latest pre-built Windows release from the **[GitHub Releases page](https://github.com/racasan/TabRebel/releases/latest)**:
 
 - **`TabRebel-Setup.exe`** — Standard Windows installer.
-- **`TabRebel-v0.1.12-win32-x64-portable.zip`** — Portable build (unzip and run `TabRebel.exe`, no installation needed).
+- **`TabRebel-v0.1.13-win32-x64-portable.zip`** — Portable build (unzip and run `TabRebel.exe`, no installation needed).
 
 > **Updating?** Import your Guitar Pro files again and press **Save to library** to get their repeats, bends, slides, hammer-ons, vibrato, and harmonics. Coming from v0.1.0, export a library backup first and read the [v0.1.1 notes](CHANGELOG.md#011---2026-12-26): v0.1.0 cannot correctly read a library that a newer version has saved.
 
@@ -51,6 +51,7 @@ Grab the latest pre-built Windows release from the **[GitHub Releases page](http
   - **Capo (Frets 0–12)** and **Transpose (-6 to +6 semitones)** with a live capo bar on the fretboard and real-time pitch shifting.
   - **Left-handed neck mode** (mirrors the fretboard horizontally across Practice, Tiny Loops, and Scales).
   - Fixed-size six-string neck with **Player** and **Audience** views and automatic `0–12` / `13–24` fret paging.
+  - Names the techniques of the notes that are playing, such as **Palm mute** or **Hammer-on**, next to the neck and in Tab Display.
   - Compact **B / G / T** (Both / Guitar Neck / Tab) view switcher in Play Control on desktop.
 - **Technique-Aware Playback, Audio & Metronome**
   - Low-latency polyphonic **Synthetic Pluck** AudioWorklet with expressive synthesis for **bends**, **slides**, **hammer-ons / pull-offs**, **vibrato**, **natural harmonics**, and **ghost notes** written in ASCII tabs, and for bends, slides, hammer-ons, pull-offs, vibrato, and all harmonics from Guitar Pro files.

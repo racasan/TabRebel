@@ -21,6 +21,7 @@ import type { NeckOrientation, TabNoteEvent } from '../types/tab';
 import type { GuitarNotePosition } from '../audio/guitarAudio';
 import type { OnionSkinNoteDepth } from '../utils/tabHighlight';
 import { getTechniqueMarker } from '../utils/tabTechniques';
+import { TechniqueHints } from './TechniqueHints';
 import { SegmentedControl } from './ViewPlayControlModule';
 
 export interface ScaleSelectorModuleProps {
@@ -61,6 +62,7 @@ export interface GuitarNeckModuleProps extends ScaleSelectorModuleProps {
   onNoteClick?: (note: GuitarNotePosition) => void;
   onNeckOrientationChange?: (orientation: NeckOrientation) => void;
   showScaleSelector?: boolean;
+  showTechniqueHints?: boolean;
 }
 
 function getActiveStepKey(activeNotes: TabNoteEvent[]): string {
@@ -220,6 +222,7 @@ export function GuitarNeckModule({
   onScaleRootChange,
   onScaleTypeChange,
   showScaleSelector = true,
+  showTechniqueHints = true,
 }: GuitarNeckModuleProps) {
   const width = 1040;
   const height = 228;
@@ -286,6 +289,7 @@ export function GuitarNeckModule({
     <section className="neck-section" aria-label="Guitar neck display" data-module-id="guitar-neck">
       <div className="section-heading">
         <div className="section-title"><Guitar size={18} /><h2>Guitar Neck</h2></div>
+        {showTechniqueHints ? <TechniqueHints activeNotes={activeNotes} /> : null}
         <div className="scale-controls" aria-label="Guitar neck controls">
           {onNeckOrientationChange ? (
             <SegmentedControl

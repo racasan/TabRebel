@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.13 - 2026-12-27
+
+### Added
+
+- The Guitar Neck names the techniques of the notes that are playing, such as `Palm mute`, like the Tab Display does.
+
 ## 0.1.12 - 2026-12-27
 
 For Guitar Pro files already in your library that have trills, grace notes, wide vibrato, or tremolo bar moves, import the file again and press **Save to library**. Do the same for ASCII tabs with single `M` marks.
