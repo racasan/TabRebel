@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getTechniqueHints, getTechniqueMarker } from './tabTechniques';
+import { formatBend, getTechniqueHints, getTechniqueMarker } from './tabTechniques';
 import type { TabNoteEvent } from '../types/tab';
 
 function note(overrides: Partial<TabNoteEvent>): TabNoteEvent {
@@ -38,6 +38,19 @@ describe('getTechniqueHints', () => {
       'Trill with 9',
       'Tremolo bar -1½',
     ]);
+  });
+});
+
+describe('bend marks', () => {
+  it.each([
+    [[0, 2], 'b9'],
+    [[2, 2], 'b9'],
+    [[0, 1, 1, 2], 'b9'],
+    [[0, 2, 2, 0], 'b9r7'],
+    [[2, 0, 2], 'b9r7b9'],
+    [[0, 2, 0.5, 1, 0], 'b9r7½b8r7'],
+  ])('writes %j as %s', (semitones, mark) => {
+    expect(formatBend(7, semitones)).toBe(mark);
   });
 });
 

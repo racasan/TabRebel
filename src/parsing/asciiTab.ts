@@ -406,12 +406,12 @@ function readTabNote(body: string, startIndex: number): { notes: ParsedNoteToken
 
     // A bend release keeps ringing, so its fret is not a newly plucked note.
     if (/r/i.test(operator) && notes[notes.length - 1].techniques?.some((technique) => technique.type === 'bend')) {
-      nextIndex = readFret(body, nextIndex + 1)?.nextIndex ?? nextIndex + 1;
+      nextIndex = readBendFret(body, nextIndex + 1)?.nextIndex ?? nextIndex + 1;
       continue;
     }
 
     if (/b/i.test(operator)) {
-      const target = readFret(body, nextIndex + 1);
+      const target = readBendFret(body, nextIndex + 1);
       if (!target) break;
       notes[notes.length - 1].techniques = appendTechnique(notes[notes.length - 1].techniques, {
         type: 'bend',
@@ -491,6 +491,14 @@ function readFret(body: string, startIndex: number): { value: number; nextIndex:
     value: Number(fretText),
     nextIndex: startIndex + fretText.length,
   };
+}
+
+/** Quarter-tone bends end between two frets, as in 7b8½. */
+function readBendFret(body: string, startIndex: number): ReturnType<typeof readFret> {
+  const fret = readFret(body, startIndex);
+  return fret && body[fret.nextIndex] === '½'
+    ? { value: fret.value + 0.5, nextIndex: fret.nextIndex + 1 }
+    : fret;
 }
 
 function getLinkedTechniqueType(operator: string): TabTechnique['type'] | null {

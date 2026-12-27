@@ -11,7 +11,7 @@
 Grab the latest pre-built Windows release from the **[GitHub Releases page](https://github.com/racasan/TabRebel/releases/latest)**:
 
 - **`TabRebel-Setup.exe`** — Standard Windows installer.
-- **`TabRebel-v0.1.14-win32-x64-portable.zip`** — Portable build (unzip and run `TabRebel.exe`, no installation needed).
+- **`TabRebel-v0.1.15-win32-x64-portable.zip`** — Portable build (unzip and run `TabRebel.exe`, no installation needed).
 
 > **Updating?** Import your Guitar Pro files again and press **Save to library** to get their repeats, bends, slides, hammer-ons, vibrato, and harmonics. Coming from v0.1.0, export a library backup first and read the [v0.1.1 notes](CHANGELOG.md#011---2026-12-26): v0.1.0 cannot correctly read a library that a newer version has saved.
 
@@ -36,7 +36,7 @@ Grab the latest pre-built Windows release from the **[GitHub Releases page](http
   - Supports six-string ASCII tabs (`.txt`, `.tab`, `.text`) including alternate and open tunings. Palm mute marks such as `P.M.----|` or a single `M` above or below the strings are played.
   - Supports Guitar Pro files (`.gp3`, `.gp4`, `.gp5`, `.gpx`, `.gp`) with multi-track selection when a file contains multiple compatible six-string guitar parts.
   - Reads Guitar Pro rests, ties, muted notes, tempo and time-signature changes, and capo.
-  - Reads Guitar Pro bends (with releases), slides, hammer-ons, pull-offs, vibrato, harmonics, tapping, trills, palm muting, and grace notes, and writes them in the tab, as in `5h7`, `7/9`, `7b9r7`, `7~` (`7~~` for wide vibrato), `T12`, and `5tr7`. Natural harmonics are written `<12>`, and artificial, pinch, tap, semi, and feedback harmonics `[5]`. Palm-muted notes are marked above the strings, as in `P.M.----|`, and so are tremolo bar moves in semitones, as in `bar -12` for an octave dive and `bar -2 0` for a dip. Other techniques are not imported yet.
+  - Reads Guitar Pro bends (with releases), slides, hammer-ons, pull-offs, vibrato, harmonics, tapping, trills, palm muting, and grace notes, and writes them in the tab, as in `5h7`, `7/9`, `7b9r7`, `7b9r7b9` for a bend that is released and bent again, `7~` (`7~~` for wide vibrato), `T12`, and `5tr7`. Natural harmonics are written `<12>`, and artificial, pinch, tap, semi, and feedback harmonics `[5]`. Palm-muted notes are marked above the strings, as in `P.M.----|`, and so are tremolo bar moves in semitones, as in `bar -12` for an octave dive and `bar -2 0` for a dip. Other techniques are not imported yet.
   - Practice playback follows Guitar Pro repeats, first and second endings, and jumps such as D.C. al Fine. In ASCII tabs it follows repeat signs such as `|:` and `:|`, counts such as `x4`, endings such as `|1.` and `|2.`, and the same jumps. Endings, counts, and jumps are shown above the tab and included in exports.
   - Supports Windows **"Open With"** and opening tab files directly from Explorer or the command line.
   - Rejects invalid files safely without replacing your currently loaded tab.

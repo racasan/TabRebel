@@ -398,7 +398,11 @@ describe('guitarProImporter', () => {
       { name: 'a bend and release', riff: [{ fret: 7, bend: [[0, 0], [20, 100], [40, 100], [60, 0]] }, { fret: 5 }], line: 'e|---7b9r7-5---|' },
       { name: 'a bend held at full height from the start', riff: [{ fret: 7, bend: [[0, 100], [60, 100]] }], line: 'e|---7b9-|' },
       { name: 'a quarter-tone bend', riff: [{ fret: 7, bend: [[0, 0], [60, 25]] }], line: 'e|---7b7½-|' },
-      { name: 'a bend that is released and bent again', riff: [{ fret: 7, bend: [[0, 100], [30, 0], [60, 100]] }], line: 'e|---7b9-|' },
+      { name: 'a bend that is released and bent again', riff: [{ fret: 7, bend: [[0, 100], [30, 0], [60, 100]] }, { fret: 5 }], line: 'e|---7b9r7b9-5---|' },
+      { name: 'a bend that is partly released and bent again', riff: [{ fret: 7, bend: [[0, 100], [30, 50], [60, 100]] }], line: 'e|---7b9r8b9-|' },
+      { name: 'two bends on one note', riff: [{ fret: 7, bend: [[0, 0], [20, 100], [40, 0], [60, 50]] }], line: 'e|---7b9r7b8-|' },
+      { name: 'a bend in two steps', riff: [{ fret: 7, bend: [[0, 0], [20, 50], [40, 50], [60, 100]] }], line: 'e|---7b9-|' },
+      { name: 'a bend that is released and bent again on tied notes', riff: [{ fret: 7, bend: fullBend }, { fret: 0, tied: true, bend: [[0, 100], [60, 0]] }, { fret: 0, tied: true, bend: fullBend }], line: 'e|---7b9r7b9-|' },
       { name: 'a bend released on a tied note', riff: [{ fret: 7, bend: fullBend }, { fret: 0, tied: true, bend: [[0, 100], [60, 0]] }], line: 'e|---7b9r7-|' },
       { name: 'a hammer-on that starts on a tied note', riff: [{ fret: 5 }, { fret: 0, tied: true, hammerPull: true }, { fret: 7 }], line: 'e|---5--h7---|' },
       { name: 'a mark that leads to the same fret', riff: [{ fret: 5, hammerPull: true }, { fret: 5 }], line: 'e|---5---5---|' },
@@ -435,6 +439,7 @@ describe('guitarProImporter', () => {
       expect(topLine(tab)).toBe(line);
       // Any alphaTab extension sends the same bytes through alphaTab's own reader.
       const reference = await parseGuitarProTab(buffer, 'techniques.gp5');
+      expect(topLine(reference)).toBe(line);
       const withoutCurves = (value: typeof tab) => value.tracks[0].notes.map(({ pitchCurve: _curve, ...note }) => note);
       expect(withoutCurves(tab)).toEqual(withoutCurves(reference));
       // alphaTab drops the middle points of simple bends, which say when the bend arrives.
@@ -819,7 +824,9 @@ describe('guitarProImporter', () => {
 
     it('plays a bend that is released and bent again in newer files', async () => {
       for (const [bendMiddle, lowest] of [[0, 0], [50, 1]]) {
-        const [note] = (await parseTex('7.1{b (4 4)}.2', { bendMiddle })).tracks[0].notes;
+        const tab = await parseTex('7.1{b (4 4)}.2', { bendMiddle });
+        const [note] = tab.tracks[0].notes;
+        expect(topLine(tab)).toContain(`-7b9r${7 + lowest}b9-`);
         expect(note.pitchCurve).toEqual([[0, 2], [0.5, lowest], [0.5, lowest], [1, 2]]);
       }
       const plain = await parseTex('7.1{b (0 1)}.4 7.1{b (0 4)}.4 7.1{b (4 4)}.4');

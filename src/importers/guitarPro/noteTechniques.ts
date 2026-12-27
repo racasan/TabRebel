@@ -1,5 +1,5 @@
 import type { StringNumber, TabPitchPoint, TabTechnique } from '../../types/tab';
-import { formatBendFret, formatTremoloBar } from '../../utils/tabTechniques';
+import { formatBend, formatTremoloBar } from '../../utils/tabTechniques';
 import type { GpGrace } from './graceNotes';
 import { addPitchCurves, getTrillCurve } from '../../utils/pitchCurves';
 
@@ -178,9 +178,7 @@ export function getNoteTechniques(note: GpNote): NoteTechniques {
   if (highest > 0) {
     pitchCurve = toPitchCurve(note, bend);
     techniques.push({ type: 'bend', symbol: 'b', targetFret: note.fret + highest });
-    suffix += `b${formatBendFret(note.fret + highest)}`;
-    const last = bend[bend.length - 1].semitones;
-    if (last < highest) suffix += `r${formatBendFret(note.fret + last)}`;
+    suffix += formatBend(note.fret, bend.map(({ semitones }) => semitones));
   }
 
   // The main note after it shows the target, as in 5b7.

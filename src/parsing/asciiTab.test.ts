@@ -313,9 +313,10 @@ describe('parseAsciiTab regressions', () => {
     },
   );
 
-  it('does not pluck the fret of a bend release', () => {
-    const { notes } = parseAsciiTab(block('-7b9r7--5-|'), 'song.txt').tracks[0];
+  it.each(['-7b9r7--5-|', '-7b9r7b9--5-|', '-7b8½r7b8½--5-|'])('does not pluck the fret of a bend release in %s', (body) => {
+    const { notes } = parseAsciiTab(block(body), 'song.txt').tracks[0];
     expect(notes.map((note) => note.fret)).toEqual([7, 5]);
+    expect(notes[0].techniques?.[0].targetFret).toBe(body.includes('½') ? 8.5 : 9);
   });
 
   it('warns about tab sections it cannot read', () => {

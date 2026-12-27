@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.15 - 2026-12-27
+
+To get the new bend marks for Guitar Pro files already in your library, import the file again and press **Save to library**. Do the same for ASCII tabs with quarter-tone bends that are released.
+
+### Added
+
+- Bends from Guitar Pro files show every release and new bend in the tab, such as `7b9r7b9` for a bend that is released and bent again.
+
+### Fixed
+
+- Quarter-tone bends with a release in ASCII tabs, such as `7b8½r7`, no longer play the release as a new note, and bend by the written amount.
+
 ## 0.1.14 - 2026-12-27
 
 For Guitar Pro files already in your library that have bends or tremolo bar moves with a return in the middle, import the file again and press **Save to library**.
