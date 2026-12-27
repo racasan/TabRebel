@@ -398,6 +398,7 @@ describe('guitarProImporter', () => {
       { name: 'a bend and release', riff: [{ fret: 7, bend: [[0, 0], [20, 100], [40, 100], [60, 0]] }, { fret: 5 }], line: 'e|---7b9r7-5---|' },
       { name: 'a bend held at full height from the start', riff: [{ fret: 7, bend: [[0, 100], [60, 100]] }], line: 'e|---7b9-|' },
       { name: 'a quarter-tone bend', riff: [{ fret: 7, bend: [[0, 0], [60, 25]] }], line: 'e|---7b7½-|' },
+      { name: 'a bend that is released and bent again', riff: [{ fret: 7, bend: [[0, 100], [30, 0], [60, 100]] }], line: 'e|---7b9-|' },
       { name: 'a bend released on a tied note', riff: [{ fret: 7, bend: fullBend }, { fret: 0, tied: true, bend: [[0, 100], [60, 0]] }], line: 'e|---7b9r7-|' },
       { name: 'a hammer-on that starts on a tied note', riff: [{ fret: 5 }, { fret: 0, tied: true, hammerPull: true }, { fret: 7 }], line: 'e|---5--h7---|' },
       { name: 'a mark that leads to the same fret', riff: [{ fret: 5, hammerPull: true }, { fret: 5 }], line: 'e|---5---5---|' },
@@ -725,13 +726,17 @@ describe('guitarProImporter', () => {
 
     it('leaves alphaTab and the text decoder as they were', async () => {
       const { decode } = TextDecoder.prototype;
-      const { finish } = alphaTab.model.Beat.prototype;
+      const { addWhammyBarPoint, finish } = alphaTab.model.Beat.prototype;
+      const { addBendPoint, finish: finishNote } = alphaTab.model.Note.prototype;
       const [reader] = alphaTab.Environment.buildImporters().filter((candidate) => 'readBeatEffects' in candidate).map((importer) => Object.getPrototypeOf(importer));
       const { readBeatEffects } = reader;
       await parseTex('3.1.4 5.1.32{gr} 7.1{tr 8}.4', { trill: 60 });
       await expect(parseGuitarProTab(new ArrayBuffer(8), 'broken.gp')).rejects.toThrow();
       expect(TextDecoder.prototype.decode).toBe(decode);
       expect(alphaTab.model.Beat.prototype.finish).toBe(finish);
+      expect(alphaTab.model.Beat.prototype.addWhammyBarPoint).toBe(addWhammyBarPoint);
+      expect(alphaTab.model.Note.prototype.addBendPoint).toBe(addBendPoint);
+      expect(alphaTab.model.Note.prototype.finish).toBe(finishNote);
       expect(readBeatEffects).toBeDefined();
       expect(reader.readBeatEffects).toBe(readBeatEffects);
     });
@@ -796,6 +801,29 @@ describe('guitarProImporter', () => {
         // The points in the middle lie on the straight line.
         expect(tab.tracks[0].notes[0].pitchCurve).toEqual([[0, 0], [0.5, -2], [0.5, -2], [1, -4]]);
       });
+    });
+
+    it.each<{ name: string; points: string; bar: string; curve: number[][] }>([
+      { name: 'returns to rest and goes back down', points: '-8 0 -8', bar: 'bar -4 0 -4', curve: [[0, -4], [0.5, 0], [0.5, 0], [1, -4]] },
+      { name: 'returns to rest and goes down half as far', points: '-8 0 -4', bar: 'bar -4 0 -2', curve: [[0, -4], [0.5, 0], [0.5, 0], [1, -2]] },
+      { name: 'waits before a dive', points: '0 0 -8', bar: 'bar -4', curve: [[0, 0], [0.5, 0], [0.5, 0], [1, -4]] },
+      { name: 'dips', points: '0 -8 0', bar: 'bar -4 0', curve: [[0, 0], [0.5, -4], [0.5, -4], [1, 0]] },
+    ])('plays a bar that $name in both forms of newer files', async ({ points, bar, curve }) => {
+      for (const hasBarProperties of [false, true]) {
+        const tab = await parseTex(`7.1.2{tb (${points})} 5.1.2`, { hasBarProperties });
+        const [note] = tab.tracks[0].notes;
+        expect(note.techniques?.map(({ symbol }) => symbol)).toEqual([bar]);
+        expect(note.pitchCurve).toEqual(curve);
+      }
+    });
+
+    it('plays a bend that is released and bent again in newer files', async () => {
+      for (const [bendMiddle, lowest] of [[0, 0], [50, 1]]) {
+        const [note] = (await parseTex('7.1{b (4 4)}.2', { bendMiddle })).tracks[0].notes;
+        expect(note.pitchCurve).toEqual([[0, 2], [0.5, lowest], [0.5, lowest], [1, 2]]);
+      }
+      const plain = await parseTex('7.1{b (0 1)}.4 7.1{b (0 4)}.4 7.1{b (4 4)}.4');
+      expect(plain.tracks[0].notes.map((note) => note.pitchCurve)).toEqual([[[0, 0], [1, 0.5]], [[0, 0], [1, 2]], [[0, 2], [1, 2]]]);
     });
 
     it('keeps the wider of two vibratos on one note', async () => {

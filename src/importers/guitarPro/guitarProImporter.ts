@@ -541,7 +541,7 @@ function readAlphaTabTrack(
 function readAlphaTabNoteEffects(note: AlphaTabNote, beat: AlphaTabBeat, stored: StoredValues): GpNoteEffects {
   const harmonicType = HARMONICS[note.harmonicType];
   return {
-    bend: note.hasBend ? toGpPoints(note.bendPoints) : [],
+    bend: note.hasBend ? toGpPoints(stored.bendPoints.get(note) ?? note.bendPoints) : [],
     bar: beat.hasWhammyBar ? toGpPoints(stored.barPoints.get(beat) ?? beat.whammyBarPoints) : undefined,
     slideIn: SLIDES_IN[note.slideInType],
     slideOut: SLIDES_OUT[note.slideOutType],

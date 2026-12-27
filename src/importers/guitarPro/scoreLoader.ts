@@ -13,6 +13,8 @@ export interface StoredValues {
   trillTicks: Map<object, number>;
   /** By beat: every point of its tremolo bar move. alphaTab drops stops on the way. */
   barPoints: Map<object, AlphaTab.model.BendPoint[]>;
+  /** By note, for bends that are released and bent again. alphaTab drops the release. */
+  bendPoints: Map<object, AlphaTab.model.BendPoint[]>;
 }
 
 interface AlphaTabGp5Reader {
@@ -30,18 +32,25 @@ const TRILL_TICKS_PER_UNIT = 2;
 /** The fastest speed Guitar Pro offers, a 64th note. */
 const MIN_TRILL_UNITS = 30;
 const MAX_TRILL_UNITS = 1920;
+// alphaTab skips the middle point of a bend or tremolo bar move in a property when its value is 0.
+const MIDDLE_AT_REST = /(<Property\s+name="(?:WhammyBar|Bend)MiddleValue"\s*>\s*<Float>)\s*-?0+(?:\.0+)?\s*(?=<\/Float>)/g;
+/** Stands for 0 until alphaTab adds the point. Files count 25 for each of its quarter tones. */
+const REST_VALUE = 1000;
+const FILE_UNITS_PER_VALUE = 25;
 /** Higher than any pitch, so a pitch and a speed fit in one number. */
 const TRILL_SPEED_FACTOR = 1000;
 
 /** Loads a file with alphaTab, and notes the values that alphaTab would lose on the way. */
 export function loadScore(alphaTab: typeof AlphaTab, bytes: Uint8Array): { score: Score; stored: StoredValues } {
   const stored: StoredValues = {
-    storedGraces: new Map(), graceTicks: new Map(), trillTicks: new Map(), barPoints: new Map(),
+    storedGraces: new Map(), graceTicks: new Map(), trillTicks: new Map(), barPoints: new Map(), bendPoints: new Map(),
   };
   const restore = [
     watchGp5Effects(alphaTab, bytes, stored.storedGraces),
     watchBeats(alphaTab, stored),
-    addTrillSpeeds(),
+    watchBends(alphaTab, stored.bendPoints),
+    keepMiddlePoints(alphaTab),
+    editScoreText(),
   ];
   try {
     const score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(bytes);
@@ -97,6 +106,20 @@ function watchBeats(alphaTab: typeof AlphaTab, { graceTicks, barPoints }: Stored
   return () => { beatPrototype.finish = finish; };
 }
 
+function watchBends(alphaTab: typeof AlphaTab, bendPoints: StoredValues['bendPoints']): () => void {
+  const notePrototype = alphaTab.model.Note.prototype;
+  const { finish } = notePrototype;
+  notePrototype.finish = function storeAndFinish(...args) {
+    const points = this.bendPoints ?? [];
+    const lowest = Math.min(...points.map(({ value }) => value));
+    if (points.length > 2 && lowest < Math.min(points[0].value, points[points.length - 1].value) && !bendPoints.has(this)) {
+      bendPoints.set(this, [...points]);
+    }
+    finish.apply(this, args);
+  };
+  return () => { notePrototype.finish = finish; };
+}
+
 function getWrittenTicks(beat: AlphaTab.model.Beat): number {
   const plainTicks = beat.duration > 0 ? WHOLE_NOTE_TICKS / beat.duration : 0;
   const dottedTicks = plainTicks * (2 - 0.5 ** beat.dots);
@@ -105,16 +128,39 @@ function getWrittenTicks(beat: AlphaTab.model.Beat): number {
     : dottedTicks;
 }
 
+/** Turns the stand-in values from `editScoreText` back into 0. */
+function keepMiddlePoints({ model }: typeof AlphaTab): () => void {
+  const { addWhammyBarPoint } = model.Beat.prototype;
+  const { addBendPoint } = model.Note.prototype;
+  const readRest = (point: AlphaTab.model.BendPoint) => {
+    if (point.value === REST_VALUE) point.value = 0;
+    return point;
+  };
+  model.Beat.prototype.addWhammyBarPoint = function addBarPoint(point) {
+    addWhammyBarPoint.call(this, readRest(point));
+  };
+  model.Note.prototype.addBendPoint = function addNotePoint(point) {
+    addBendPoint.call(this, readRest(point));
+  };
+  return () => {
+    model.Beat.prototype.addWhammyBarPoint = addWhammyBarPoint;
+    model.Note.prototype.addBendPoint = addBendPoint;
+  };
+}
+
 /**
- * alphaTab reads the pitch of a trill in GPX and GP files, but not its speed. This adds the speed
- * to the pitch in the text that alphaTab gets, for `takeTrillSpeeds` to take out again.
+ * Changes the text of a GPX or GP score before alphaTab reads it. alphaTab reads the pitch of a
+ * trill, but not its speed, so the speed goes into the pitch for `takeTrillSpeeds` to take out again.
  */
-function addTrillSpeeds(): () => void {
+function editScoreText(): () => void {
   const decoderPrototype = TextDecoder.prototype;
   const { decode } = decoderPrototype;
-  decoderPrototype.decode = function decodeWithTrillSpeeds(...args) {
+  decoderPrototype.decode = function decodeAndEdit(...args) {
     const text = decode.apply(this, args);
-    return text.includes('<GPIF') ? text.replace(/<Note\s[^>]*>[\s\S]*?<\/Note>/g, addTrillSpeed) : text;
+    if (!text.includes('<GPIF')) return text;
+    return text
+      .replace(MIDDLE_AT_REST, `$1${REST_VALUE * FILE_UNITS_PER_VALUE}`)
+      .replace(/<Note\s[^>]*>[\s\S]*?<\/Note>/g, addTrillSpeed);
   };
   return () => { decoderPrototype.decode = decode; };
 }

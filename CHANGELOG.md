@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.14 - 2026-12-27
+
+For Guitar Pro files already in your library that have bends or tremolo bar moves with a return in the middle, import the file again and press **Save to library**.
+
+### Fixed
+
+- Clean Electric no longer skips small parts of a note, heard as tearing, when the note before it ends at an unlucky moment.
+- Tremolo bar moves from GPX files that return to rest in the middle and move away again show and play that return.
+- Bends from GP5, GPX, and GP files that are released and bent again play the release in the middle.
+
 ## 0.1.13 - 2026-12-27
 
 ### Added

@@ -439,22 +439,44 @@ export function createSyntheticAlphaTabGpBuffer(tempo = 128): ArrayBuffer {
   ].join('\n'));
 }
 
-/** Lengths in a GP file that alphaTab does not write like Guitar Pro. */
+/** Values in a GP file that alphaTab does not write like Guitar Pro. */
 export interface GpFileLengths {
+  /** Writes tremolo bar moves as properties of the beat, as in GPX files. */
+  hasBarProperties?: boolean;
+  /** Value halfway through every bend, as 100 for a whole step. */
+  bendMiddle?: number;
   /** How long the grace notes before each main note take together, as a note value, dots, and a tuplet. */
   grace?: { duration: number; dots?: number; tuplet?: [number, number] };
   /** Speed of every trill, as 480 for quarter notes. */
   trill?: number;
 }
 
-export function buildAlphaTabGpBuffer(tex: string, { grace = { duration: 32 }, trill }: GpFileLengths = {}): ArrayBuffer {
+export function buildAlphaTabGpBuffer(tex: string, { grace = { duration: 32 }, trill, hasBarProperties, bendMiddle }: GpFileLengths = {}): ArrayBuffer {
   const importer = new alphaTab.importer.AlphaTexImporter();
   const settings = new alphaTab.Settings();
   importer.initFromString(tex, settings);
   const score = importer.readScore();
   const exporter = new alphaTab.exporter.Gp7Exporter();
   const bytes = Uint8Array.from(exporter.export(score, settings));
-  return editGpScore(bytes, (xml) => setGpFileLengths(xml, grace, trill));
+  return editGpScore(bytes, (xml) => {
+    const edited = setGpFileLengths(xml, grace, trill).replace(
+      /(<Property name="BendMiddleValue">\s*<Float>)[^<]*/g,
+      (property, start: string) => (bendMiddle === undefined ? property : start + bendMiddle),
+    );
+    return hasBarProperties ? moveBarsToProperties(edited) : edited;
+  });
+}
+
+function moveBarsToProperties(xml: string): string {
+  return xml.replace(/<Beat\s[\s\S]*?<\/Beat>/g, (beat) => {
+    const bar = beat.match(/<Whammy\s([^>]*?)\/?>(?:\s*<\/Whammy>)?/);
+    if (!bar) return beat;
+    const values = [...bar[1].matchAll(/(\w)(\w*)="([^"]*)"/g)].map(([, first, rest, value]) => (
+      `<Property name="WhammyBar${first.toUpperCase()}${rest}"><Float>${value}</Float></Property>`
+    ));
+    const properties = `<Properties><Property name="WhammyBar"><Enable/></Property>${values.join('')}</Properties>`;
+    return beat.replace(bar[0], '').replace('</Beat>', `${properties}</Beat>`);
+  });
 }
 
 function setGpFileLengths(xml: string, grace: Required<GpFileLengths>['grace'], trill?: number): string {

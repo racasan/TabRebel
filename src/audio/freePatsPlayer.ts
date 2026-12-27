@@ -1,4 +1,5 @@
 import type { TabNoteEvent } from '../types/tab';
+import { holdLateSamples } from './lateSamples';
 import {
   buildSyntheticPluckVoiceMessage,
   getHarmonicShift,
@@ -328,6 +329,7 @@ class FreePatsPlayer {
         player.loadMidiFile(createSoundFontBootstrapMidi(alphaTab));
       });
       if (api.player) {
+        holdLateSamples(api.player.output);
         api.player.soundFontLoadFailed.on((error) => {
           if (attemptId !== this.attemptId) return;
           this.fail('Could not load the FreePats guitar SoundFont.', error);

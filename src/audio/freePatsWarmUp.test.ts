@@ -12,7 +12,11 @@ vi.mock('@coderline/alphatab', async (importOriginal) => ({
     error = { on: vi.fn() };
     playerReady = { on: (handler: () => void) => readyHandlers.push(handler) };
     soundFontLoaded = { on: vi.fn() };
-    player = { soundFontLoadFailed: { on: vi.fn() }, playOneTimeMidiFile };
+    player = {
+      output: { addSamples: vi.fn(), play: vi.fn(), sampleRequest: { on: vi.fn() } },
+      playOneTimeMidiFile,
+      soundFontLoadFailed: { on: vi.fn() },
+    };
   },
 }));
 
