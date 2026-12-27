@@ -27,11 +27,19 @@ describe('palm mute marks in ASCII tabs', () => {
     ['    PM', '-10--12-|', '10P 12'],
     ['    PM', '-7----5-|', '7P 5'],
     ['   PM---|', '-0-x-0-3-|', '0P -1 0P 3'],
+    ['   M', '-0-0-3-|', '0P 0 3'],
+    ['   M M   M', '-0-0-3-0-|', '0P 0P 3 0P'],
+    ['   M---|', '-0-0-0-3-5-|', '0P 0P 0P 3 5'],
+    ['   M - - -', '-0-0-0-0-5-|', '0P 0P 0P 0P 5'],
+    ['   PM--|   M', '-0-0-3-3-0-|', '0P 0P 3P 3 0P'],
+    ['G5 M M', '-0-0-3-|', '0P 0P 3'],
+    ['   M M     x2', '-0-0-3-|', '0P 0P 3'],
   ])('reads "%s" above "%s"', (marks, lowString, frets) => {
     expect(getFrets(parse(marks, ...block(lowString)))).toBe(frets);
   });
 
-  it.each(['Recorded at 8 PM', '3 PM', '12 pm', 'P.M. = palm mute', 'PM: muted', 'Use P.M. on every riff', 'Tempo 120 BPM'])(
+  it.each(['Recorded at 8 PM', '3 PM', '12 pm', 'P.M. = palm mute', 'PM: muted', 'Use P.M. on every riff', 'Tempo 120 BPM',
+    '   P I M A', '   m i m i', '   I M I M', '   Am  M', '   M: muted', '   3 M', '   D D M U', '   M.M.', '   CM7'])(
     'does not take "%s" for a mark',
     (line) => {
       expect(getFrets(parse(line, ...block('-0-0-0-0-0-0-0-0-0-|')))).not.toContain('P');

@@ -1,4 +1,5 @@
 import * as alphaTab from '@coderline/alphatab';
+import { getTrillCurve } from '../../utils/pitchCurves';
 import { describe, expect, it } from 'vitest';
 import { parseAsciiTab } from '../../parsing/asciiTab';
 import { buildExportTabText } from '../../utils/tabExport';
@@ -17,6 +18,7 @@ import {
   createSyntheticGp3MultiTrackBuffer,
   createSyntheticGp4MultiTrackBuffer,
   createSyntheticGp4SingleTrackBuffer,
+  type GpFileLengths,
   type SyntheticGpBeatSpec,
   type SyntheticGpNoteSpec,
   type SyntheticGpTrackSpec,
@@ -383,8 +385,8 @@ describe('guitarProImporter', () => {
       tracks: [{ name: 'Guitar', program: 27, measures: [riff.map((note) => ({ notes: [{ string: 1, ...note }] }))] }],
     });
     const topLine = (tab: Awaited<ReturnType<typeof parseGuitarProTab>>) => tab.tabText.split('\n')[0];
-    const parseTex = (body: string) => parseGuitarProTab(
-      buildAlphaTabGpBuffer(`\\tempo 120\n\\instrument 25\n.\n${body}`),
+    const parseTex = (body: string, lengths?: GpFileLengths) => parseGuitarProTab(
+      buildAlphaTabGpBuffer(`\\tempo 120\n\\instrument 25\n.\n${body}`, lengths),
       'techniques.gp',
     );
     const fullBend: SyntheticGpNoteSpec['bend'] = [[0, 0], [30, 100], [60, 100]];
@@ -484,7 +486,7 @@ describe('guitarProImporter', () => {
         }],
       });
       const tab = await parseGuitarProTab(buffer, `bar.${version}`);
-      expect(tab.tracks[0].notes.map((note) => note.techniques?.map(({ type }) => type))).toEqual([['vibrato'], ['vibrato'], undefined]);
+      expect(tab.tracks[0].notes.map((note) => note.techniques?.map(({ type }) => type))).toEqual([['wide-vibrato'], ['wide-vibrato'], undefined]);
       expect(tab.tracks[0].notes).toEqual((await parseGuitarProTab(buffer, 'bar.gp5')).tracks[0].notes);
     });
 
@@ -521,6 +523,23 @@ describe('guitarProImporter', () => {
         ['palm-mute'], ['tapping'], ['tapping'], ['trill'],
       ]);
       expect(tab.tracks[0].notes[3].pitchCurve?.filter(([position]) => position === 0.25)).toEqual([[0.25, 0], [0.25, 3]]);
+    });
+
+    it.each([
+      { speed: 480, noteTicks: 960 },
+      { speed: 238, noteTicks: 476 },
+      { speed: 117, noteTicks: 234 },
+      { speed: 60, noteTicks: 120 },
+      { speed: 30, noteTicks: 60 },
+      { speed: 1, noteTicks: 60 },
+      { speed: 0, noteTicks: 240 },
+      { speed: undefined, noteTicks: 240 },
+    ])('plays a trill of speed $speed in a newer file at that speed', async ({ speed, noteTicks }) => {
+      const tab = await parseTex('5.1{tr 8}.1', { trill: speed });
+      const [note] = tab.tracks[0].notes;
+      expect(topLine(tab)).toContain('5tr8');
+      expect(note.techniques).toEqual([{ type: 'trill', symbol: 'tr', targetFret: 8 }]);
+      expect(note.pitchCurve).toEqual(getTrillCurve(3840, noteTicks, 3));
     });
 
     describe('grace notes', () => {
@@ -681,9 +700,40 @@ describe('guitarProImporter', () => {
         const before = await parseTex('3.1.4 5.1.32{gr} 7.1.32{gr} 9.1.4');
         expect(topLine(before)).toBe('e|---3---5-7-9---|');
         expect(getTimes(before).map(([fret, startMs]) => [fret, startMs])).toEqual([[3, 0], [5, 438], [7, 469], [9, 500]]);
+        const three = await parseTex('3.1.4 5.1.32{gr} 7.1.32{gr} 8.1.32{gr} 9.1.4');
+        expect(getTimes(three).map(([fret, startMs]) => [fret, startMs])).toEqual([[3, 0], [5, 438], [7, 458], [8, 479], [9, 500]]);
         const onBeat = await parseTex('3.1.4 5.1.32{gr ob} 7.1.4 9.1.4');
         expect(getTimes(onBeat)).toEqual([[3, 0, 500], [5, 500, 563], [7, 563, 1000], [9, 1000, 1500]]);
       });
+    });
+
+    it.each<{ name: string; grace: GpFileLengths['grace']; ms: number }>([
+      { name: 'a 64th', grace: { duration: 64 }, ms: 31 },
+      { name: 'a 32nd', grace: { duration: 32 }, ms: 63 },
+      { name: 'a 24th', grace: { duration: 16, tuplet: [3, 2] }, ms: 83 },
+      { name: 'a dotted 32nd', grace: { duration: 32, dots: 1 }, ms: 94 },
+      { name: 'a 16th', grace: { duration: 16 }, ms: 125 },
+      { name: 'an eighth', grace: { duration: 8 }, ms: 250 },
+    ])('gives the grace notes of a newer file $name together', async ({ grace, ms }) => {
+      const getStarts = async (body: string) => (await parseTex(body, { grace })).tracks[0].notes.map(({ startMs }) => startMs);
+      const [, single, main] = await getStarts('3.1.4 5.1.32{gr} 7.1.4');
+      expect(Math.abs(main - single - ms)).toBeLessThan(1.5);
+      const [, first, second, mainOfTwo] = await getStarts('3.1.4 5.1.32{gr} 7.1.32{gr} 9.1.4');
+      expect(Math.abs(mainOfTwo - first - ms)).toBeLessThan(1.5);
+      expect(Math.abs(second - first - ms / 2)).toBeLessThan(1.5);
+    });
+
+    it('leaves alphaTab and the text decoder as they were', async () => {
+      const { decode } = TextDecoder.prototype;
+      const { finish } = alphaTab.model.Beat.prototype;
+      const [reader] = alphaTab.Environment.buildImporters().filter((candidate) => 'readBeatEffects' in candidate).map((importer) => Object.getPrototypeOf(importer));
+      const { readBeatEffects } = reader;
+      await parseTex('3.1.4 5.1.32{gr} 7.1{tr 8}.4', { trill: 60 });
+      await expect(parseGuitarProTab(new ArrayBuffer(8), 'broken.gp')).rejects.toThrow();
+      expect(TextDecoder.prototype.decode).toBe(decode);
+      expect(alphaTab.model.Beat.prototype.finish).toBe(finish);
+      expect(readBeatEffects).toBeDefined();
+      expect(reader.readBeatEffects).toBe(readBeatEffects);
     });
 
     describe('tremolo bar', () => {
@@ -702,6 +752,9 @@ describe('guitarProImporter', () => {
         { name: 'a pull up by a quarter tone', beats: [{ bar: [[0, 0], [60, 25]], notes: [{ string: 1, fret: 7 }] }], bars: ['bar +½'], line: 'e|---7------|' },
         { name: 'a bar held down', beats: [{ bar: [[0, -150], [60, -150]], notes: [{ string: 1, fret: 7 }] }], bars: ['bar -3'], line: 'e|---7------|' },
         { name: 'a return from a held bar', beats: [{ bar: [[0, -100], [60, 0]], notes: [{ string: 1, fret: 7 }] }], bars: ['bar -2 0'], line: 'e|---7--------|' },
+        { name: 'a dip, a pull up, and a dive', beats: [{ bar: [[0, 0], [15, -100], [30, 50], [40, 50], [60, -600]], notes: [{ string: 1, fret: 7 }] }], bars: ['bar -2 +1 -12'], line: 'e|---7-------------|' },
+        { name: 'a dive in two steps', beats: [{ bar: [[0, 0], [45, -100], [60, -200]], notes: [{ string: 1, fret: 7 }] }], bars: ['bar -4'], line: 'e|---7------|' },
+        { name: 'a held bar pushed further', beats: [{ bar: [[0, -100], [60, -200]], notes: [{ string: 1, fret: 7 }] }], bars: ['bar -2 -4'], line: 'e|---7---------|' },
         { name: 'a dive on a chord', beats: [{ bar: dive, notes: [{ string: 1, fret: 7 }, { string: 2, fret: 7 }] }], bars: ['bar -12', 'bar -12'], line: 'e|---7-------|' },
         { name: 'a dive on a tied note', beats: [{ notes: [{ string: 1, fret: 7 }] }, { bar: dive, notes: [{ string: 1, fret: 0, tied: true }] }], bars: ['bar -12'], line: 'e|---7-------|' },
         { name: 'a dive of a pinch harmonic', beats: [{ bar: dive, notes: [{ string: 1, fret: 5, harmonic: 4 }] }], bars: ['bar -12'], line: 'e|---[5]------|' },
@@ -740,16 +793,31 @@ describe('guitarProImporter', () => {
       it('reads bar moves from newer formats', async () => {
         const tab = await parseTex('7.1.4{tb (0 -8)} 7.1.4{tb (0 -4 0)} 5.1.4');
         expect(getBars(tab)).toEqual(['bar -4', 'bar -2 0', undefined]);
-        expect(tab.tracks[0].notes[0].pitchCurve).toEqual([[0, 0], [1, -4]]);
+        // The points in the middle lie on the straight line.
+        expect(tab.tracks[0].notes[0].pitchCurve).toEqual([[0, 0], [0.5, -2], [0.5, -2], [1, -4]]);
       });
+    });
+
+    it('keeps the wider of two vibratos on one note', async () => {
+      const tab = await parseTex('5.1{v}.4{vw} 7.1.4{v} 8.1.4');
+      expect(tab.tracks[0].notes.map((note) => note.techniques?.map(({ type }) => type))).toEqual([['wide-vibrato'], ['vibrato'], undefined]);
+    });
+
+    it('reads bar moves in an export back without mistaking them for repeats', async () => {
+      const tab = await parseTex('7.1.4{tb (0 -8 4)} 5.1.4 7.1.4 5.1.4 | 5.1.1');
+      const text = buildExportTabText(tab, 'normal');
+      expect(text).toContain('bar -4 +2');
+      const back = parseAsciiTab(text, 'back.txt');
+      expect(back.tracks[0].notes.map(({ fret }) => fret)).toEqual([7, 5, 7, 5, 5]);
+      expect(back.playOrder).toBeUndefined();
     });
 
     it('reads vibrato and harmonics from newer formats', async () => {
       const tab = await parseTex('5.1{v}.4 5.1{vw}.4 7.1{nh}.4 5.1{ph 12}.4 | 5.1{ah 7}.4 5.1{th 12}.4 5.1{sh 12}.4 5.1{fh 12}.4');
-      expect(topLine(tab)).toBe('e|---5~--5~--<7>--[5]--|---[5]--[5]--[5]--[5]--|');
+      expect(topLine(tab)).toBe('e|---5~--5~~-<7>--[5]--|---[5]--[5]--[5]--[5]--|');
       expect(tab.tracks[0].notes.map((note) => note.techniques?.[0])).toEqual([
         { type: 'vibrato', symbol: '~' },
-        { type: 'vibrato', symbol: '~' },
+        { type: 'wide-vibrato', symbol: '~~' },
         { type: 'natural-harmonic', symbol: '<>', semitones: 12 },
         { type: 'pinch-harmonic', symbol: '[]', semitones: 12 },
         { type: 'artificial-harmonic', symbol: '[]', semitones: 19 },

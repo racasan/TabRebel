@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.12 - 2026-12-27
+
+For Guitar Pro files already in your library that have trills, grace notes, wide vibrato, or tremolo bar moves, import the file again and press **Save to library**. Do the same for ASCII tabs with single `M` marks.
+
+### Added
+
+- A single `M` above or below the strings of an ASCII tab is a palm mute, also as `M M M` or `M----`. Letters for the picking hand, such as `P I M A`, are left alone.
+- Wide vibrato from Guitar Pro files moves the pitch further than slight vibrato, and is written `7~~` in the tab.
+- Tremolo bar marks show every turn of the bar, as in `bar -2 +1 -12`, instead of only the furthest point and the end.
+
+### Fixed
+
+- Trills from Guitar Pro 6 and newer files (`.gpx` and `.gp`) play at their written speed instead of always as 16th notes.
+- Grace notes from Guitar Pro 6 and newer files last as long as the file says. Several in a row share that time equally.
+- Long trills keep sounding on Synthetic Pluck instead of fading after the first few notes. Each note after the first is struck softly, like a hammer-on.
+- Tremolo bar dives from GP5, GPX, and GP files that stop on the way down also stop when played.
+
 ## 0.1.11 - 2026-12-26
 
 For ASCII tabs already in your library that have `D.S.S.` or `Double Coda` marks, import or paste the tab again and press **Save to library**.

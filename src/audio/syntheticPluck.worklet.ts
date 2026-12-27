@@ -7,6 +7,7 @@ import {
   PALM_MUTE_POLICY,
   selectSyntheticPluckVoiceSlot,
   SYNTHETIC_PLUCK_ENVELOPE_POLICY,
+  TRILL_POLICY,
   VIBRATO_POLICY,
 } from './syntheticPluckVoicePolicy';
 
@@ -22,7 +23,10 @@ export interface SyntheticPluckVoiceMessage {
   isHarmonic?: boolean;
   isLegato?: boolean;
   isPalmMuted?: boolean;
+  /** Strikes the string again at every jump of the pitch curve. */
+  isTrill?: boolean;
   isVibrato?: boolean;
+  isWideVibrato?: boolean;
   /** Pitch relative to the note, moving in straight lines between points. */
   pitchCurve?: SyntheticPluckPitchPoint[];
   startFrequency?: number;
@@ -51,6 +55,7 @@ interface SyntheticPluckVoice {
   hasPitchMod: boolean;
   inDecay: boolean;
   inRelease: boolean;
+  isTrill: boolean;
   isVibrato: boolean;
   pitchCurve: SyntheticPluckPitchPoint[] | null;
   pitchCurveIndex: number;
@@ -61,8 +66,11 @@ interface SyntheticPluckVoice {
   slideFrames: number;
   startFrame: number;
   startFrequency: number;
+  /** When the string was last struck. */
+  strikeFrame: number;
   targetFrequency: number;
   bendFrames: number;
+  vibratoDepthRatio: number;
   vibratoStartFrame: number;
   voiceFrame: number;
   writeIndex: number;
@@ -137,6 +145,16 @@ function fillExcitation(
   }
 }
 
+/** Adds the soft strike of a finger to the last period of a string that may still be ringing. */
+function strikeString(delayLine: Float32Array, writeIndex: number, periodSamples: number): void {
+  let smooth = 0;
+  for (let age = periodSamples; age >= 1; age -= 1) {
+    const index = (writeIndex - age + delayLine.length) % delayLine.length;
+    smooth += (Math.random() * 2 - 1 - smooth) * (1 - TRILL_POLICY.strikeSmoothing);
+    delayLine[index] = delayLine[index] * TRILL_POLICY.ringShare + smooth * TRILL_POLICY.strikeGain;
+  }
+}
+
 class SyntheticPluckProcessor extends AudioWorkletProcessor {
   private readonly attackFrames: number;
   private readonly decayEndFrames: number;
@@ -178,6 +196,7 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
       hasPitchMod: false,
       inDecay: false,
       inRelease: false,
+      isTrill: false,
       isVibrato: false,
       pitchCurve: null,
       pitchCurveIndex: 0,
@@ -188,7 +207,9 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
       slideFrames: this.slideFramesDefault,
       startFrame: 0,
       startFrequency: 440,
+      strikeFrame: 0,
       targetFrequency: 440,
+      vibratoDepthRatio: VIBRATO_POLICY.depthRatio,
       vibratoStartFrame: this.vibratoStartFrameDefault,
       voiceFrame: 0,
       writeIndex: 0,
@@ -241,10 +262,11 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
 
         const durationFrames = Math.max(1, Math.round(incomingVoice.durationSeconds * sampleRate));
         voice.active = true;
-        voice.audibleFrameCount = getSyntheticPluckAudibleFrameCount(
-          incomingVoice.durationSeconds,
-          sampleRate,
-        );
+        voice.isTrill = Boolean(incomingVoice.isTrill);
+        voice.strikeFrame = 0;
+        voice.audibleFrameCount = voice.isTrill
+          ? durationFrames + this.releaseFrames
+          : getSyntheticPluckAudibleFrameCount(incomingVoice.durationSeconds, sampleRate);
         voice.baseFrequency = baseFreq;
         voice.startFrequency = startFreq;
         voice.targetFrequency = targetFreq;
@@ -281,6 +303,9 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
           this.bendFramesDefault,
           Math.max(1, Math.round(durationFrames * NOTE_GLIDE_POLICY.maxBendShare)),
         );
+        voice.vibratoDepthRatio = incomingVoice.isWideVibrato
+          ? VIBRATO_POLICY.wideDepthRatio
+          : VIBRATO_POLICY.depthRatio;
         voice.vibratoStartFrame = this.vibratoStartFrameDefault;
         voice.startFrame = startFrame + Math.round(incomingVoice.startOffsetSeconds * sampleRate);
         voice.voiceFrame = 0;
@@ -329,8 +354,10 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
       const slideFrames = voice.slideFrames;
       const bendFrames = voice.bendFrames;
       const isVibrato = voice.isVibrato;
+      const vibratoDepthRatio = voice.vibratoDepthRatio;
       const vibratoStartFrame = voice.vibratoStartFrame;
       const pitchCurve = voice.pitchCurve;
+      const isTrill = voice.isTrill;
 
       let delayIndex = voice.delayIndex;
       let writeIndex = voice.writeIndex;
@@ -342,6 +369,7 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
       let inRelease = voice.inRelease;
       let releaseGain = voice.releaseGain;
       let pitchCurveIndex = voice.pitchCurveIndex;
+      let strikeFrame = voice.strikeFrame;
 
       for (let frame = startOffset; frame < frameCount; frame += 1) {
         if (voiceFrame >= audibleFrameCount) {
@@ -353,7 +381,7 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
         if (voiceFrame <= durationFrames) {
           if (voiceFrame < attackFrames) {
             envelope = voiceFrame / attackFrames;
-          } else if (voiceFrame < decayEndFrames) {
+          } else if (voiceFrame - strikeFrame < decayEndFrames) {
             if (!inDecay) {
               inDecay = true;
               decayGain = getHeldEnvelopeGainAtFrame(voiceFrame, attackFrames, decayEndFrames);
@@ -367,7 +395,8 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
           if (releaseFrame < releaseFrames) {
             if (!inRelease) {
               inRelease = true;
-              releaseGain = voice.releaseStartGain * decibelsToGain(SILENCE_DECIBELS * (releaseFrame / releaseFrames));
+              const releaseStartGain = strikeFrame > 0 ? decayGain : voice.releaseStartGain;
+              releaseGain = releaseStartGain * decibelsToGain(SILENCE_DECIBELS * (releaseFrame / releaseFrames));
             } else {
               releaseGain *= releaseStepFactor;
             }
@@ -387,6 +416,7 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
           delayIndex = nextIndex;
         } else {
           let instantFrequency = baseFrequency;
+          let isStruck = false;
           if (startFrequency !== baseFrequency) {
             const slideT = Math.min(1, voiceFrame / slideFrames);
             instantFrequency = startFrequency + (baseFrequency - startFrequency) * slideT;
@@ -399,6 +429,9 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
             const seconds = voiceFrame / sampleRate;
             while (pitchCurveIndex + 1 < pitchCurve.length && pitchCurve[pitchCurveIndex + 1].seconds <= seconds) {
               pitchCurveIndex += 1;
+              const jumped = pitchCurve[pitchCurveIndex];
+              const before = pitchCurve[pitchCurveIndex - 1];
+              isStruck ||= isTrill && jumped.seconds === before.seconds && jumped.ratio !== before.ratio;
             }
             const from = pitchCurve[pitchCurveIndex];
             const to = pitchCurve[pitchCurveIndex + 1];
@@ -410,7 +443,7 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
             const vibSeconds = (voiceFrame - vibratoStartFrame) / sampleRate;
             const vibRamp = Math.min(1, vibSeconds / VIBRATO_POLICY.fadeInSeconds);
             instantFrequency *= 1
-              + Math.sin(2 * Math.PI * VIBRATO_POLICY.rateHz * vibSeconds) * VIBRATO_POLICY.depthRatio * vibRamp;
+              + Math.sin(2 * Math.PI * VIBRATO_POLICY.rateHz * vibSeconds) * vibratoDepthRatio * vibRamp;
           }
 
           // Averaging with the previous sample adds half a sample to the loop.
@@ -418,6 +451,11 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
             delayCapacity - 2,
             Math.max(2, sampleRate / Math.max(20, instantFrequency) - 0.5),
           );
+          if (isStruck && voiceFrame < durationFrames) {
+            strikeString(delayLine, writeIndex, Math.ceil(fractionalDelay) + 1);
+            strikeFrame = voiceFrame;
+            decayGain = 1;
+          }
           let readPosition = writeIndex - fractionalDelay;
           if (readPosition < 0) readPosition += delayCapacity;
           const readIndex0 = Math.floor(readPosition);
@@ -444,6 +482,7 @@ class SyntheticPluckProcessor extends AudioWorkletProcessor {
       voice.inRelease = inRelease;
       voice.releaseGain = releaseGain;
       voice.pitchCurveIndex = pitchCurveIndex;
+      voice.strikeFrame = strikeFrame;
     }
 
     for (let frame = 0; frame < frameCount; frame += 1) {

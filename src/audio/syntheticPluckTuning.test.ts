@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getTrillCurve } from '../utils/pitchCurves';
 import { createPluckedStringSamples, getNoteFrequency } from './noteAudio';
 import type { SyntheticPluckVoiceMessage } from './syntheticPluck.worklet';
 
@@ -38,7 +39,7 @@ function getCentsError(samples: Float32Array, frequency: number): number {
   return 1200 * Math.log2(measured / frequency);
 }
 
-async function renderWorkletVoice(voice: Partial<SyntheticPluckVoiceMessage>): Promise<Float32Array> {
+async function renderWorkletVoice(voice: Partial<SyntheticPluckVoiceMessage>, seconds = 0.4): Promise<Float32Array> {
   interface Processor {
     port: { onmessage: (event: { data: unknown }) => void };
     process: (inputs: Float32Array[][], outputs: Float32Array[][]) => boolean;
@@ -57,7 +58,7 @@ async function renderWorkletVoice(voice: Partial<SyntheticPluckVoiceMessage>): P
   processor.port.onmessage({
     data: { type: 'play', voices: [{ durationSeconds: 1, gain: 1, startOffsetSeconds: 0, ...voice }] },
   });
-  const samples = new Float32Array(BLOCK_FRAMES * Math.ceil((SAMPLE_RATE * 0.4) / BLOCK_FRAMES));
+  const samples = new Float32Array(BLOCK_FRAMES * Math.ceil((SAMPLE_RATE * seconds) / BLOCK_FRAMES));
   for (let frame = 0; frame < samples.length; frame += BLOCK_FRAMES) {
     vi.stubGlobal('currentFrame', frame);
     processor.process([], [[samples.subarray(frame, frame + BLOCK_FRAMES)]]);
@@ -105,6 +106,89 @@ describe('synthetic pluck tuning', () => {
       pitchCurve: points.map(([seconds, semitones]) => ({ seconds, ratio: 2 ** (semitones / 12) })),
     });
     expect(Math.abs(getCentsError(samples, frequency * 2 ** (sounding / 12)))).toBeLessThan(3);
+  });
+
+  it.each([
+    { isWideVibrato: false, cents: 25 },
+    { isWideVibrato: true, cents: 60 },
+  ])('moves the pitch $cents cents for vibrato (wide: $isWideVibrato)', async ({ isWideVibrato, cents }) => {
+    vi.spyOn(Math, 'random').mockImplementation(createNoise());
+    const frequency = getNoteFrequency({ string: 3, fret: 7 });
+    const samples = await renderWorkletVoice({ frequency, isVibrato: true, isWideVibrato, durationSeconds: 1 }, 1);
+    // Cycles of the fundamental between rising zero crossings of a low-passed copy.
+    const smooth = new Float32Array(samples.length);
+    const share = 1 - Math.exp((-2 * Math.PI * frequency) / SAMPLE_RATE);
+    let [first, second] = [0, 0];
+    samples.forEach((sample, index) => {
+      first += (sample - first) * share;
+      second += (first - second) * share;
+      smooth[index] = second;
+    });
+    const heard: number[] = [];
+    let previous = 0;
+    for (let index = Math.round(SAMPLE_RATE * 0.25); index < SAMPLE_RATE * 0.65; index += 1) {
+      if (smooth[index - 1] >= 0 || smooth[index] < 0) continue;
+      const crossing = index - smooth[index] / (smooth[index] - smooth[index - 1]);
+      if (previous > 0) heard.push(1200 * Math.log2(SAMPLE_RATE / (crossing - previous) / frequency));
+      previous = crossing;
+    }
+    expect(Math.abs(Math.max(...heard) - cents)).toBeLessThan(12);
+    expect(Math.abs(Math.min(...heard) + cents)).toBeLessThan(12);
+  });
+
+  describe('trills', () => {
+    const getLevel = (samples: Float32Array, startSeconds: number, seconds = 0.05) => {
+      const start = Math.round(startSeconds * SAMPLE_RATE);
+      const part = samples.subarray(start, start + Math.round(seconds * SAMPLE_RATE));
+      return 10 * Math.log10(part.reduce((total, sample) => total + sample ** 2, 0) / part.length + 1e-12);
+    };
+    const getLargestStep = (samples: Float32Array, startSeconds: number, seconds: number) => {
+      const start = Math.round(startSeconds * SAMPLE_RATE);
+      let largest = 0;
+      for (let index = start + 1; index < start + seconds * SAMPLE_RATE; index += 1) {
+        largest = Math.max(largest, Math.abs(samples[index] - samples[index - 1]));
+      }
+      return largest;
+    };
+    const renderTrill = (string: 1 | 2 | 4 | 6, noteSeconds: number, durationSeconds: number, isTrill = true) => {
+      vi.spyOn(Math, 'random').mockImplementation(createNoise());
+      return renderWorkletVoice({
+        frequency: getNoteFrequency({ string, fret: 5 }),
+        durationSeconds,
+        isTrill,
+        pitchCurve: getTrillCurve(durationSeconds, noteSeconds, 2)
+          .map(([position, semitones]) => ({ seconds: position * durationSeconds, ratio: 2 ** (semitones / 12) })),
+      }, durationSeconds + 0.5);
+    };
+
+    it.each([
+      { string: 6 as const, noteSeconds: 0.0625 },
+      { string: 4 as const, noteSeconds: 0.125 },
+      { string: 2 as const, noteSeconds: 0.25 },
+      { string: 1 as const, noteSeconds: 0.5 },
+    ])('strikes every note on string $string again, softer than the pick', async ({ string, noteSeconds }) => {
+      const samples = await renderTrill(string, noteSeconds, 2);
+      const pick = getLevel(samples, 0.003);
+      for (let seconds = noteSeconds; seconds < 1.99; seconds += noteSeconds) {
+        const level = getLevel(samples, seconds + 0.003);
+        expect(level).toBeGreaterThan(pick - 12);
+        expect(level).toBeLessThan(pick + 1);
+      }
+      expect(getLargestStep(samples, 0.01, 1.98)).toBeLessThan(getLargestStep(samples, 0, 0.01));
+      expect(getLevel(samples, 2.3)).toBeLessThan(-90);
+    });
+
+    it('keeps sounding past the time a plucked string takes to fade', async () => {
+      const samples = await renderTrill(2, 0.25, 6);
+      expect(getLevel(samples, 5.76)).toBeGreaterThan(-32);
+      expect(getLevel(samples, 6.4)).toBeLessThan(-100);
+    });
+
+    it('plays the second note in tune', async () => {
+      const samples = await renderTrill(2, 0.5, 1);
+      const frequency = getNoteFrequency({ string: 2, fret: 7 });
+      expect(Math.abs(getCentsError(samples.subarray(Math.round(SAMPLE_RATE * 0.5)), frequency))).toBeLessThan(3);
+    });
   });
 
   it('stops palm-muted notes early and takes off their brightness', async () => {

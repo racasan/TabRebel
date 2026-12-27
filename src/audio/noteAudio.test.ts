@@ -153,6 +153,13 @@ describe('buildSyntheticPluckVoiceMessage', () => {
     expect(voice.pitchCurve?.[1].seconds).toBe(1);
   });
 
+  it('tells wide vibrato from slight vibrato', () => {
+    const build = (type: 'vibrato' | 'wide-vibrato') => buildSyntheticPluckVoiceMessage({ ...note, techniques: [{ type, symbol: '~' }] }, 70);
+    expect(build('vibrato')).toMatchObject({ isVibrato: true });
+    expect(build('vibrato').isWideVibrato).toBeUndefined();
+    expect(build('wide-vibrato')).toMatchObject({ isVibrato: true, isWideVibrato: true });
+  });
+
   it('gives a trill from an ASCII tab a usual speed', () => {
     const voice = buildSyntheticPluckVoiceMessage({ ...note, techniques: [{ type: 'trill', symbol: 'tr', targetFret: 11 }] }, 70);
     expect(voice.pitchCurve?.slice(0, 3)).toEqual([
@@ -161,6 +168,8 @@ describe('buildSyntheticPluckVoiceMessage', () => {
       { seconds: 0.09, ratio: 2 ** (2 / 12) },
     ]);
     expect(voice.pitchCurve?.at(-1)?.seconds).toBeLessThan(2);
+    expect(voice.isTrill).toBe(true);
+    expect(buildSyntheticPluckVoiceMessage(note, 70).isTrill).toBeUndefined();
   });
 
   it('does not treat a slide out as a slide in', () => {

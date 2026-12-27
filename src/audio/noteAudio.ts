@@ -240,7 +240,8 @@ export function buildSyntheticPluckVoiceMessage(
   const techniques = note.techniques ?? [];
   const isGhost = techniques.some((technique) => technique.type === 'ghost-note');
   const isHarmonic = findHarmonic(techniques) !== undefined;
-  const isVibrato = techniques.some((technique) => technique.type === 'vibrato');
+  const isWideVibrato = techniques.some((technique) => technique.type === 'wide-vibrato');
+  const isVibrato = isWideVibrato || techniques.some((technique) => technique.type === 'vibrato');
   const bendTechnique = techniques.find((technique) => technique.type === 'bend' && !isBentInto(technique));
   const slideTechnique = techniques.find((technique) =>
     technique.type === 'slide-up' || technique.type === 'slide-down',
@@ -250,7 +251,8 @@ export function buildSyntheticPluckVoiceMessage(
   const frequency = getNoteFrequency(note, tuningMidi, totalPitchShift);
 
   const writtenSeconds = getNoteDurationSeconds(note);
-  const trillFret = techniques.find((technique) => technique.type === 'trill')?.targetFret;
+  const trill = techniques.find((technique) => technique.type === 'trill');
+  const trillFret = trill?.targetFret;
   const notePitchCurve = note.pitchCurve ?? (typeof trillFret === 'number'
     ? getTrillCurve(writtenSeconds, DEFAULT_TRILL_NOTE_SECONDS, trillFret - note.fret)
     : undefined);
@@ -297,7 +299,9 @@ export function buildSyntheticPluckVoiceMessage(
     ...(isHarmonic ? { isHarmonic: true } : {}),
     ...(isLegatoNote(note) ? { isLegato: true } : {}),
     ...(isPalmMuted(note) ? { isPalmMuted: true } : {}),
+    ...(trill ? { isTrill: true } : {}),
     ...(isVibrato ? { isVibrato: true } : {}),
+    ...(isWideVibrato ? { isWideVibrato: true } : {}),
     ...(pitchCurve ? { pitchCurve } : {}),
     ...(startFrequency !== undefined ? { startFrequency } : {}),
     startOffsetSeconds: getNoteStartOffsetSeconds(note),
@@ -310,7 +314,7 @@ export function buildSyntheticPluckVoiceMessage(
  * Follows the same bends, slides, and vibrato as the synthetic pluck worklet.
  */
 export function getVoicePitchOffset(voice: SyntheticPluckVoiceMessage, seconds: number): number {
-  const { durationSeconds, frequency, isVibrato, pitchCurve, startFrequency, targetFrequency } = voice;
+  const { durationSeconds, frequency, isVibrato, isWideVibrato, pitchCurve, startFrequency, targetFrequency } = voice;
 
   let ratio = 1;
   if (startFrequency !== undefined) {
@@ -335,7 +339,8 @@ export function getVoicePitchOffset(voice: SyntheticPluckVoiceMessage, seconds: 
   const vibratoSeconds = seconds - VIBRATO_POLICY.delaySeconds;
   if (isVibrato && vibratoSeconds > 0) {
     const fadeIn = Math.min(1, vibratoSeconds / VIBRATO_POLICY.fadeInSeconds);
-    ratio *= 1 + Math.sin(2 * Math.PI * VIBRATO_POLICY.rateHz * vibratoSeconds) * VIBRATO_POLICY.depthRatio * fadeIn;
+    const depthRatio = isWideVibrato ? VIBRATO_POLICY.wideDepthRatio : VIBRATO_POLICY.depthRatio;
+    ratio *= 1 + Math.sin(2 * Math.PI * VIBRATO_POLICY.rateHz * vibratoSeconds) * depthRatio * fadeIn;
   }
 
   return 12 * Math.log2(ratio);

@@ -10,6 +10,7 @@ const TECHNIQUE_LABELS: Record<TabTechnique['type'], string> = {
   mute: 'Muted note',
   'ghost-note': 'Ghost note',
   vibrato: 'Vibrato',
+  'wide-vibrato': 'Wide vibrato',
   'natural-harmonic': 'Natural harmonic',
   'artificial-harmonic': 'Artificial harmonic',
   'pinch-harmonic': 'Pinch harmonic',
@@ -59,9 +60,17 @@ export function formatBendFret(fret: number): string {
   return Number.isInteger(fret) ? String(fret) : `${Math.floor(fret)}½`;
 }
 
-/** The furthest the tremolo bar goes, then where it ends when that is somewhere else, such as "bar -2 0". */
-export function formatTremoloBar(furthest: number, last: number): string {
-  return ['bar', ...(last === furthest ? [furthest] : [furthest, last]).map(formatSemitones)].join(' ');
+/** Every point where the tremolo bar turns around or stops, such as "bar -2 0" for a dip. */
+export function formatTremoloBar(semitones: readonly number[]): string {
+  const moves = semitones.filter((value, index) => value !== semitones[index - 1]);
+  const turns = moves.filter((value, index) => {
+    const before = moves[index - 1];
+    const after = moves[index + 1];
+    // The bar starts at rest, so that needs no mark.
+    if (before === undefined) return value !== 0 || after === undefined;
+    return after === undefined || (value > before) !== (after > value);
+  });
+  return ['bar', ...turns.map(formatSemitones)].join(' ');
 }
 
 function formatSemitones(semitones: number): string {

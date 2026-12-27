@@ -17,6 +17,7 @@ import {
   getHarmonicInterval,
   getNaturalHarmonic,
   getNoteTechniques,
+  getWidestVibrato,
   linkNextNotes,
   NO_NOTE_EFFECTS,
   type GpHarmonic,
@@ -24,15 +25,16 @@ import {
   type GpNote,
   type GpNoteEffects,
   type GpTrill,
+  type GpVibrato,
 } from './noteTechniques';
 import {
   addGraceEffects,
   getStoredGrace,
-  loadScoreWithGraces,
   placeGraceNotes,
   type GpGrace,
   type StoredGrace,
 } from './graceNotes';
+import { loadScore, type StoredValues } from './scoreLoader';
 import { sanitizeImportedTrackName } from './trackName';
 
 type GuitarProExtension = 'gp3' | 'gp4';
@@ -125,6 +127,8 @@ const ALPHATAB_GRACE_ON_BEAT = 1;
 const TAPPING_CODE = 1;
 // How a GP3 or GP4 grace note is connected to its main note. A bend is part of the stored grace note.
 const LEGACY_GRACE_LEADS: Record<number, GpNoteEffects['leadsTo']> = { 1: 'slide', 3: 'hammer-pull' };
+// alphaTab's VibratoType.
+const VIBRATOS: Record<number, GpVibrato | undefined> = { 1: 'slight', 2: 'wide' };
 // alphaTab's HarmonicType.
 const HARMONICS: Record<number, GpHarmonicType | undefined> = {
   1: 'natural-harmonic',
@@ -192,12 +196,12 @@ async function parseAlphaTabGuitarProTrackChoices(
   extension: AlphaTabGuitarProExtension,
 ): Promise<GuitarProTrackChoice[]> {
   let score: AlphaTabScore;
-  let storedGraces: Map<object, StoredGrace>;
+  let stored: StoredValues;
   try {
     const alphaTab = await import('@coderline/alphatab');
-    const loaded = loadScoreWithGraces(alphaTab, new Uint8Array(buffer));
+    const loaded = loadScore(alphaTab, new Uint8Array(buffer));
     score = loaded.score as AlphaTabScore;
-    storedGraces = loaded.storedGraces;
+    stored = loaded.stored;
   } catch (error) {
     throw new Error(`Unsupported Guitar Pro version. AlphaTab could not parse this ${extension.toUpperCase()} file.`, {
       cause: error,
@@ -205,7 +209,7 @@ async function parseAlphaTabGuitarProTrackChoices(
   }
 
   const tempo = clampTempo(score.tempo);
-  const song = readAlphaTabSong(score, tempo, storedGraces);
+  const song = readAlphaTabSong(score, tempo, stored);
   const title = score.title?.trim() || fileName.replace(/\.[^.]+$/, '') || 'Untitled Guitar Pro file';
   return buildTrackChoices({
     song,
@@ -386,13 +390,13 @@ interface AlphaTabNote {
   isLeftHandTapped: boolean;
   isTrill: boolean;
   trillFret: number;
-  /** The note value of each note in the trill, such as 16. */
+  /** The note value of each note in the trill, such as 16. Always 16 for GPX and GP files. */
   trillSpeed: number;
 }
 
-function readAlphaTabSong(score: AlphaTabScore, tempo: number, storedGraces: Map<object, StoredGrace>): GpSong {
+function readAlphaTabSong(score: AlphaTabScore, tempo: number, stored: StoredValues): GpSong {
   const warnings: string[] = [];
-  const tracks = score.tracks.map((track) => readAlphaTabTrack(track, warnings, storedGraces));
+  const tracks = score.tracks.map((track) => readAlphaTabTrack(track, warnings, stored));
   const lastBar = score.masterBars[score.masterBars.length - 1];
 
   return {
@@ -445,7 +449,7 @@ function getAlphaTabTimeSignatures(masterBars: AlphaTabMasterBar[]): TabTimeSign
 function readAlphaTabTrack(
   track: AlphaTabTrack,
   warnings: string[],
-  storedGraces: Map<object, StoredGrace>,
+  stored: StoredValues,
 ): GpTrack {
   const staff = track.staves.find((candidate) => candidate.tuning.length >= 4) ?? track.staves[0];
   const tuningValues = staff?.tuning.slice(0, 7) ?? standardTuningValues();
@@ -456,22 +460,23 @@ function readAlphaTabTrack(
     bar.voices.forEach((voice, voiceIndex) => {
       const notes = (notesByVoice[voiceIndex] ??= []);
       let beatNumber = 0;
-      let graceTicks = 0;
+      let graceOffsetTicks = 0;
       voice.beats.forEach((beat) => {
         const isGrace = beat.graceType !== 0;
         // GP5 grace notes belong to one note each, so those of a chord sound together.
-        const storedGrace = storedGraces.get(beat);
-        const isWithPreviousGrace = storedGrace !== undefined && graceTicks > 0;
+        const storedGrace = stored.storedGraces.get(beat);
+        const isWithPreviousGrace = storedGrace !== undefined && graceOffsetTicks > 0;
         if (!isWithPreviousGrace) beatNumber += 1;
+        const graceTicks = stored.graceTicks.get(beat) ?? beat.playbackDuration;
         const grace: GpGrace | undefined = isGrace
           ? {
-            ticks: beat.playbackDuration,
+            ticks: graceTicks,
             ...storedGrace,
-            offsetTicks: storedGrace ? 0 : graceTicks,
+            offsetTicks: storedGrace ? 0 : graceOffsetTicks,
             isOnBeat: beat.graceType === ALPHATAB_GRACE_ON_BEAT,
           }
           : undefined;
-        graceTicks = isGrace ? graceTicks + beat.playbackDuration : 0;
+        graceOffsetTicks = isGrace ? graceOffsetTicks + graceTicks : 0;
         const startTick = beat.absoluteDisplayStart;
         const endTick = startTick + beat.displayDuration;
         beat.notes.forEach((note) => {
@@ -482,7 +487,7 @@ function readAlphaTabTrack(
           const tiedNote = note.isTieDestination && note.tieOrigin
             ? notesBySource.get(note.tieOrigin)
             : undefined;
-          const effects = readAlphaTabNoteEffects(note, beat);
+          const effects = readAlphaTabNoteEffects(note, beat, stored);
           if (tiedNote) {
             tiedNote.endTick = Math.max(tiedNote.endTick, endTick);
             addNoteEffects(tiedNote, effects, startTick, endTick);
@@ -533,21 +538,21 @@ function readAlphaTabTrack(
   };
 }
 
-function readAlphaTabNoteEffects(note: AlphaTabNote, beat: AlphaTabBeat): GpNoteEffects {
+function readAlphaTabNoteEffects(note: AlphaTabNote, beat: AlphaTabBeat, stored: StoredValues): GpNoteEffects {
   const harmonicType = HARMONICS[note.harmonicType];
   return {
     bend: note.hasBend ? toGpPoints(note.bendPoints) : [],
-    bar: beat.hasWhammyBar ? toGpPoints(beat.whammyBarPoints) : undefined,
+    bar: beat.hasWhammyBar ? toGpPoints(stored.barPoints.get(beat) ?? beat.whammyBarPoints) : undefined,
     slideIn: SLIDES_IN[note.slideInType],
     slideOut: SLIDES_OUT[note.slideOutType],
-    hasVibrato: note.vibrato !== 0 || beat.vibrato !== 0,
+    vibrato: getWidestVibrato(VIBRATOS[note.vibrato], VIBRATOS[beat.vibrato]),
     harmonic: harmonicType && {
       type: harmonicType,
       semitones: note.harmonicPitch === 0 ? 0 : note.realValue - note.realValueWithoutHarmonic,
     },
     isPalmMuted: note.isPalmMute,
     isTapped: beat.tap || note.isLeftHandTapped,
-    trill: note.isTrill ? getTrill(note.trillFret, note.trillSpeed) : undefined,
+    trill: note.isTrill ? getTrill(note.trillFret, stored.trillTicks.get(note) ?? getTicks(note.trillSpeed)) : undefined,
   };
 }
 
@@ -555,8 +560,12 @@ function toGpPoints(points: AlphaTabBendPoint[] | null): GpNoteEffects['bend'] {
   return (points ?? []).map(({ offset, value }) => ({ position: offset / 60, semitones: value / 2 }));
 }
 
-function getTrill(fret: number, speed: number): GpTrill | undefined {
-  return fret >= 0 && fret < 100 ? { fret, noteTicks: (QUARTER_TICKS * 4) / speed } : undefined;
+function getTicks(noteValue: number): number {
+  return (QUARTER_TICKS * 4) / noteValue;
+}
+
+function getTrill(fret: number, noteTicks: number): GpTrill | undefined {
+  return fret >= 0 && fret < 100 ? { fret, noteTicks } : undefined;
 }
 
 function alphaTabStringToTabRebelString(alphaTabString: number, stringCount: number): StringNumber | null {
@@ -870,7 +879,7 @@ function readBeat(
 
     const effects: GpNoteEffects = {
       ...noteEffects,
-      hasVibrato: noteEffects.hasVibrato || beatEffects?.hasVibrato,
+      vibrato: getWidestVibrato(noteEffects.vibrato, beatEffects?.vibrato),
       harmonic: noteEffects.harmonic ?? beatEffects?.getHarmonic?.(fret),
       isTapped: beatEffects?.isTapped,
       bar: beatEffects?.bar,
@@ -975,7 +984,7 @@ interface LegacyNoteEffects extends GpNoteEffects {
 }
 
 interface BeatEffects {
-  hasVibrato: boolean;
+  vibrato?: GpVibrato;
   isTapped: boolean;
   bar?: GpNoteEffects['bend'];
   /** GP3 marks harmonics on the whole beat. */
@@ -990,7 +999,7 @@ function readBeatEffects(reader: BinaryReader, extension: GuitarProExtension): B
     const barDepth = hasBarOrTapping ? reader.readInt() : 0;
     if ((flags1 & 0x40) !== 0) reader.skip(2);
     return {
-      hasVibrato: (flags1 & 0x03) !== 0,
+      vibrato: getBeatVibrato(flags1) ?? ((flags1 & 0x01) !== 0 ? 'slight' : undefined),
       isTapped: code === TAPPING_CODE,
       bar: hasBarOrTapping && code === 0 ? getGp3Dip(barDepth) : undefined,
       getHarmonic: (flags1 & 0x04) !== 0
@@ -1005,7 +1014,12 @@ function readBeatEffects(reader: BinaryReader, extension: GuitarProExtension): B
   const bar = (flags2 & 0x04) !== 0 ? readBendLikeEffect(reader) : undefined;
   if ((flags1 & 0x40) !== 0) reader.skip(2);
   if ((flags2 & 0x02) !== 0) reader.readByte();
-  return { hasVibrato: (flags1 & 0x02) !== 0, isTapped: code === TAPPING_CODE, bar };
+  return { vibrato: getBeatVibrato(flags1), isTapped: code === TAPPING_CODE, bar };
+}
+
+/** The vibrato made with the tremolo bar, which these files call wide. */
+function getBeatVibrato(flags: number): GpVibrato | undefined {
+  return (flags & 0x02) !== 0 ? 'wide' : undefined;
 }
 
 function getFrettedHarmonic(type: GpHarmonicType, touchedFret: number): GpHarmonic {
@@ -1027,7 +1041,7 @@ function readNoteEffects(reader: BinaryReader, extension: GuitarProExtension, fr
   const slide = (flags2 & 0x08) !== 0 ? reader.readByte() : 0;
   const harmonicCode = (flags2 & 0x10) !== 0 ? reader.readByte() : 0;
   const trill = (flags2 & 0x20) !== 0
-    ? getTrill(reader.readByte(), LEGACY_TRILL_SPEEDS[reader.readByte()] ?? DEFAULT_TRILL_SPEED)
+    ? getTrill(reader.readByte(), getTicks(LEGACY_TRILL_SPEEDS[reader.readByte()] ?? DEFAULT_TRILL_SPEED))
     : undefined;
 
   const hasGp3Slide = extension === 'gp3' && (flags1 & 0x04) !== 0;
@@ -1038,7 +1052,7 @@ function readNoteEffects(reader: BinaryReader, extension: GuitarProExtension, fr
     leadsTo: hasGp3Slide || slide === 1 || slide === 2
       ? 'slide'
       : (flags1 & 0x02) !== 0 ? 'hammer-pull' : undefined,
-    hasVibrato: (flags2 & 0x40) !== 0,
+    vibrato: (flags2 & 0x40) !== 0 ? 'slight' : undefined,
     harmonic: readLegacyHarmonic(harmonicCode, fret),
     isPalmMuted: (flags2 & 0x02) !== 0,
     trill,

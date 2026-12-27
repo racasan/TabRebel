@@ -17,6 +17,7 @@ export type TabTechniqueType =
   | 'mute'
   | 'ghost-note'
   | 'vibrato'
+  | 'wide-vibrato'
   | 'natural-harmonic'
   | 'artificial-harmonic'
   | 'pinch-harmonic'

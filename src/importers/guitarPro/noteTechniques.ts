@@ -5,6 +5,8 @@ import { addPitchCurves, getTrillCurve } from '../../utils/pitchCurves';
 
 export type GpHarmonicType = Extract<TabTechnique['type'], `${string}-harmonic`>;
 
+export type GpVibrato = 'slight' | 'wide';
+
 export interface GpHarmonic {
   type: GpHarmonicType;
   /** How far above its written fret the harmonic sounds. */
@@ -26,7 +28,7 @@ export interface GpNoteEffects {
   slideOut?: 'up' | 'down';
   /** How GP3 and GP4 mark a note that is connected to the next one on its string. */
   leadsTo?: 'slide' | 'hammer-pull';
-  hasVibrato?: boolean;
+  vibrato?: GpVibrato;
   harmonic?: GpHarmonic;
   isPalmMuted?: boolean;
   isTapped?: boolean;
@@ -54,7 +56,7 @@ export interface GpNote {
   slideIn?: 'up' | 'down';
   slideOut?: 'up' | 'down';
   leadsTo?: 'slide' | 'hammer-pull';
-  hasVibrato?: boolean;
+  vibrato?: GpVibrato;
   harmonic?: GpHarmonic;
   isPalmMuted?: boolean;
   isTapped?: boolean;
@@ -90,6 +92,10 @@ export function getNaturalHarmonic(fret: number): GpHarmonic {
   return { type: 'natural-harmonic', semitones: getHarmonicInterval(fret) - fret };
 }
 
+export function getWidestVibrato(...vibratos: Array<GpVibrato | undefined>): GpVibrato | undefined {
+  return vibratos.find((vibrato) => vibrato === 'wide') ?? vibratos.find(Boolean);
+}
+
 /** Adds the effects of a written note, which may be a tied continuation of `note`. */
 export function addNoteEffects(note: GpNote, effects: GpNoteEffects, startTick: number, endTick: number): void {
   const toTicks = (points: GpNoteEffects['bend']) => points.map(({ position, semitones }) => ({
@@ -103,7 +109,7 @@ export function addNoteEffects(note: GpNote, effects: GpNoteEffects, startTick: 
     note.bar = [...(note.bar ?? atRest), ...toTicks(effects.bar)];
   }
   note.slideIn ??= effects.slideIn;
-  note.hasVibrato ||= effects.hasVibrato;
+  note.vibrato = getWidestVibrato(note.vibrato, effects.vibrato);
   note.trill ??= effects.trill;
   // These belong to the attack, so a tied continuation does not change them.
   if (startTick === note.startTick) {
@@ -190,9 +196,12 @@ export function getNoteTechniques(note: GpNote): NoteTechniques {
     pitchCurve ??= getTrillCurve(note.endTick - note.startTick, noteTicks, fret - note.fret);
   }
 
-  if (note.hasVibrato) {
-    techniques.push({ type: 'vibrato', symbol: '~' });
-    suffix += '~';
+  if (note.vibrato) {
+    const vibrato: TabTechnique = note.vibrato === 'wide'
+      ? { type: 'wide-vibrato', symbol: '~~' }
+      : { type: 'vibrato', symbol: '~' };
+    techniques.push(vibrato);
+    suffix += vibrato.symbol;
   }
 
   const slideOutFrets = note.slideOut === 'up'
@@ -212,7 +221,7 @@ export function getNoteTechniques(note: GpNote): NoteTechniques {
   if (furthest !== 0) {
     techniques.push({
       type: 'tremolo-bar',
-      symbol: formatTremoloBar(furthest, bar[bar.length - 1].semitones),
+      symbol: formatTremoloBar(bar.map(({ semitones }) => semitones)),
       semitones: furthest,
     });
     const barCurve = toPitchCurve(note, bar);

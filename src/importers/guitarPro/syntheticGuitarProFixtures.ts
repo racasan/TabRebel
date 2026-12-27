@@ -1,3 +1,4 @@
+import { crc32, inflateRawSync } from 'node:zlib';
 import * as alphaTab from '@coderline/alphatab';
 
 export interface SyntheticGpNoteSpec {
@@ -438,12 +439,63 @@ export function createSyntheticAlphaTabGpBuffer(tempo = 128): ArrayBuffer {
   ].join('\n'));
 }
 
-export function buildAlphaTabGpBuffer(tex: string): ArrayBuffer {
+/** Lengths in a GP file that alphaTab does not write like Guitar Pro. */
+export interface GpFileLengths {
+  /** How long the grace notes before each main note take together, as a note value, dots, and a tuplet. */
+  grace?: { duration: number; dots?: number; tuplet?: [number, number] };
+  /** Speed of every trill, as 480 for quarter notes. */
+  trill?: number;
+}
+
+export function buildAlphaTabGpBuffer(tex: string, { grace = { duration: 32 }, trill }: GpFileLengths = {}): ArrayBuffer {
   const importer = new alphaTab.importer.AlphaTexImporter();
   const settings = new alphaTab.Settings();
   importer.initFromString(tex, settings);
   const score = importer.readScore();
   const exporter = new alphaTab.exporter.Gp7Exporter();
-  const bytes = exporter.export(score, settings);
-  return Uint8Array.from(bytes).buffer;
+  const bytes = Uint8Array.from(exporter.export(score, settings));
+  return editGpScore(bytes, (xml) => setGpFileLengths(xml, grace, trill));
+}
+
+function setGpFileLengths(xml: string, grace: Required<GpFileLengths>['grace'], trill?: number): string {
+  const { duration, dots, tuplet } = grace;
+  const noteValue = duration === 8 ? 'Eighth' : `${duration}${duration === 32 ? 'nd' : 'th'}`;
+  const rhythm = [
+    `<Rhythm id="grace"><NoteValue>${noteValue}</NoteValue>`,
+    dots ? `<AugmentationDot count="${dots}"/>` : '',
+    tuplet ? `<PrimaryTuplet num="${tuplet[0]}" den="${tuplet[1]}"/>` : '',
+    '</Rhythm></Rhythms>',
+  ].join('');
+  const speed = `<XProperties><XProperty id="688062467"><Int>${trill}</Int></XProperty></XProperties>`;
+  return xml
+    .replace('</Rhythms>', rhythm)
+    .replace(/<Beat\s[\s\S]*?<\/Beat>/g, (beat) => (
+      beat.includes('<GraceNotes>') ? beat.replace(/<Rhythm\s[^>]*>/, (tag) => tag.replace(/ref="[^"]*"/, 'ref="grace"')) : beat
+    ))
+    .replace(/<\/Trill>/g, (end) => (trill === undefined ? end : end + speed));
+}
+
+/** Changes the score inside a GP file, which is a zip file. */
+function editGpScore(file: Uint8Array, edit: (xml: string) => string): ArrayBuffer {
+  const headerLength = 30;
+  const input = Buffer.from(file);
+  const output: Buffer[] = [];
+  let offset = 0;
+  while (input.readUInt32LE(offset) === 0x04034b50) {
+    const header = Buffer.from(input.subarray(offset, offset + headerLength));
+    const nameStart = offset + headerLength;
+    const dataStart = nameStart + header.readUInt16LE(26) + header.readUInt16LE(28);
+    const dataEnd = dataStart + header.readUInt32LE(18);
+    const name = input.subarray(nameStart, dataStart);
+    let data = inflateRawSync(input.subarray(dataStart, dataEnd));
+    if (name.toString().endsWith('score.gpif')) data = Buffer.from(edit(data.toString('utf8')));
+    header.writeUInt16LE(0, 8);
+    header.writeUInt32LE(crc32(data), 14);
+    header.writeUInt32LE(data.length, 18);
+    header.writeUInt32LE(data.length, 22);
+    output.push(header, name, data);
+    offset = dataEnd;
+  }
+  // alphaTab stops at the first record that is not a file.
+  return Uint8Array.from(Buffer.concat([...output, input.subarray(offset)])).buffer;
 }

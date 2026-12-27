@@ -1,4 +1,3 @@
-import type * as AlphaTab from '@coderline/alphatab';
 import { addNoteEffects, type GpNote, type GpNoteEffects } from './noteTechniques';
 
 /** Where a grace note sits among the grace notes of its beat. */
@@ -18,8 +17,8 @@ export interface GpGrace {
 const GRACE_TICKS_BY_CODE: Record<number, number> = { 1: 120, 2: 160, 3: 240 };
 const DEFAULT_GRACE_TICKS = 120;
 // Fret and loudness come first.
-const GRACE_TRANSITION_OFFSET = 2;
-const GRACE_LENGTH_OFFSET = 3;
+export const GRACE_TRANSITION_OFFSET = 2;
+export const GRACE_LENGTH_OFFSET = 3;
 /** Transition that bends the grace note into its main note. */
 const GRACE_BEND_CODE = 2;
 
@@ -36,44 +35,6 @@ export function getStoredGrace(transitionCode: number, lengthCode: number): Stor
 export function addGraceEffects(note: GpNote, grace: GpGrace, effects: GpNoteEffects): void {
   addNoteEffects(note, effects, note.startTick, note.startTick + grace.ticks);
   [note.bend, note.bar].forEach((points) => points?.forEach((point) => { point.tick -= grace.ticks; }));
-}
-
-interface AlphaTabGraceReader {
-  data: { position: number };
-  readGrace(voice: { beats: Array<{ graceType: number }> }, note: unknown): void;
-}
-
-/**
- * Loads a file with alphaTab. It skips the length and the bend of the grace notes in GP5 files,
- * so those are noted for each grace beat while alphaTab reads the file.
- */
-export function loadScoreWithGraces(
-  alphaTab: typeof AlphaTab,
-  bytes: Uint8Array,
-): { score: AlphaTab.model.Score; storedGraces: Map<object, StoredGrace> } {
-  const storedGraces = new Map<object, StoredGrace>();
-  const load = () => alphaTab.importer.ScoreLoader.loadScoreFromBytes(bytes);
-  const importer = alphaTab.Environment.buildImporters().find((candidate) => 'readGrace' in candidate);
-  if (!importer) return { score: load(), storedGraces };
-
-  const reader = Object.getPrototypeOf(importer) as AlphaTabGraceReader;
-  const readGrace = reader.readGrace;
-  reader.readGrace = function readAndStoreGrace(voice, note) {
-    const start = this.data.position;
-    readGrace.call(this, voice, note);
-    const graceBeat = voice.beats.filter((beat) => beat.graceType !== 0).pop();
-    if (graceBeat) {
-      storedGraces.set(graceBeat, getStoredGrace(
-        bytes[start + GRACE_TRANSITION_OFFSET],
-        bytes[start + GRACE_LENGTH_OFFSET],
-      ));
-    }
-  };
-  try {
-    return { score: load(), storedGraces };
-  } finally {
-    reader.readGrace = readGrace;
-  }
 }
 
 /**

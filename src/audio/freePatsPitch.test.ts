@@ -205,12 +205,15 @@ describe('Clean Electric through the real synthesizer', () => {
     });
   });
 
-  it('moves the pitch up and down for vibrato', () => {
-    const samples = play([note({ techniques: [{ type: 'vibrato', symbol: '~' }] })], 1);
+  it.each([
+    { type: 'vibrato' as const, least: 0.12, most: 0.3 },
+    { type: 'wide-vibrato' as const, least: 0.4, most: 0.75 },
+  ])('moves the pitch up and down for $type', ({ type, least, most }) => {
+    const samples = play([note({ techniques: [{ type, symbol: '~' }] })], 1);
     const heard = Array.from({ length: 28 }, (_, index) => measureMidi(samples, 0.25 + index * 0.02, 63, 69));
-    expect(Math.max(...heard) - 66).toBeGreaterThan(0.12);
-    expect(Math.min(...heard) - 66).toBeLessThan(-0.12);
-    expect(Math.max(...heard) - Math.min(...heard)).toBeLessThan(0.6);
+    expect(Math.max(...heard) - 66).toBeGreaterThan(least);
+    expect(Math.min(...heard) - 66).toBeLessThan(-least);
+    expect(Math.max(...heard) - Math.min(...heard)).toBeLessThan(most * 2);
   });
 
   it('alternates between the two pitches of a trill', () => {

@@ -16,6 +16,7 @@ export const NOTE_GLIDE_POLICY = {
 export const VIBRATO_POLICY = {
   delaySeconds: 0.08,
   depthRatio: 2 ** (0.25 / 12) - 1,
+  wideDepthRatio: 2 ** (0.6 / 12) - 1,
   fadeInSeconds: 0.12,
   rateHz: 5.5,
 } as const;
@@ -26,6 +27,13 @@ export const PALM_MUTE_POLICY = {
   attackSmoothing: 0.8,
   loopDecay: 0.94,
   seconds: 0.12,
+} as const;
+
+/** Trill notes after the first are struck as softly as a hammer-on, on top of what still rings. */
+export const TRILL_POLICY = {
+  ringShare: 0.5,
+  strikeGain: 0.72,
+  strikeSmoothing: 0.65,
 } as const;
 
 // A guitar can sound six strings at once. Three complete overlapping chords
